@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-11
+
+### Development
+
+- Dependencies updated. The runtime requirements are unchanged; for development, PHPStan 2.4.0,
+  phpstan-deprecation-rules 2.0.7, phpstan-phpunit 2.1.11, phpstan-strict-rules 2.1.3,
+  Rector 2.9.4, ECS 13.3.25 and extension-installer 1.4.4.
+- Composer 2.11 no longer installs bolt/core 6.1.10 for development: the api-platform/core
+  versions it allows have security advisories, and the fix (4.4.11) needs Symfony 7.4.
+  `config.policy` lets the development install use them until bolt/core allows the fix;
+  `composer audit` still reports them. Sites that install the extension are not affected.
+
 ## [1.1.4] - 2026-11-23
 
 ### Development
@@ -118,7 +130,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.1...v1.1.2
