@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-20
+
+### Changed
+
+- Requires Twig 3.32 or newer (was 3.30). This rules out the Twig versions with the sandbox and
+  autoescaping vulnerabilities fixed in 3.31.0 and 3.31.1. If your site has an older Twig,
+  update with `-W` (`composer update tomvondracek/bolt-llms-txt -W`), otherwise Composer keeps the extension at its current
+  version.
+
+### Development
+
+- Development dependencies updated: Rector 2.9.7 and ECS 13.3.27.
+
 ## [1.1.5] - 2026-12-11
 
 ### Development
@@ -130,7 +143,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.5...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.6...HEAD
+[1.1.6]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.5...v1.1.6
 [1.1.5]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.2...v1.1.3
