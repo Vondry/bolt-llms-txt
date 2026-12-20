@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-20
+
 ### Development
 
 - Removed the `config.policy` exception for api-platform/core: the security fixes are now also in
@@ -150,7 +152,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.6...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.7...HEAD
+[1.1.7]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.6...v1.1.7
 [1.1.6]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.5...v1.1.6
 [1.1.5]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.3...v1.1.4
