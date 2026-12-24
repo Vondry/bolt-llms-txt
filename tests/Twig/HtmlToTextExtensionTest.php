@@ -8,8 +8,8 @@ use Bolt\Canonical;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\RequestStack;
 use Tomvondracek\LlmsTxt\SiteUrl;
+use Tomvondracek\LlmsTxt\Tests\Fixtures\Requests;
 use Tomvondracek\LlmsTxt\Twig\HtmlToTextExtension;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
@@ -19,7 +19,7 @@ final class HtmlToTextExtensionTest extends TestCase
 {
     private function extension(?Request $request = null, ?string $canonicalHomepage = null): HtmlToTextExtension
     {
-        $requestStack = new RequestStack([$request ?? Request::create('https://example.com/llms.txt')]);
+        $requestStack = Requests::stack($request ?? Request::create('https://example.com/llms.txt'));
 
         $canonical = self::createStub(Canonical::class);
         $canonical->method('get')
@@ -35,6 +35,11 @@ final class HtmlToTextExtensionTest extends TestCase
     {
         yield 'empty' => ['', ''];
         yield 'null' => [null, ''];
+        yield 'details' => ['<details><summary>Question</summary>Answer</details>', 'Question: Answer'];
+        yield 'page parts' => ['<header>Top</header><main>Body</main><aside>Side</aside><footer>End</footer>', 'Top. Body. Side. End'];
+        yield 'form' => ['<form><fieldset><legend>Contact</legend><label>Name</label><button>Send</button></fieldset></form>', 'Contact: Name; Send'];
+        yield 'backslash in a link' => ['<a href="https://e.org/a\\">X</a> tail', '[X](https://e.org/a%5C) tail'];
+        yield 'non-breaking space in a link' => ["<a href=\"https://e.org/a\u{a0}b\">X</a>", '[X](https://e.org/a%C2%A0b)'];
         yield 'non-stringable' => [['array'], ''];
         yield 'plain text keeps as-is' => ['Hello world', 'Hello world'];
         yield 'entities decoded once' => ['Rock &amp; Roll &lt;b&gt;', 'Rock & Roll <b>'];
@@ -142,7 +147,7 @@ final class HtmlToTextExtensionTest extends TestCase
 
     public function testSiteRelativeLinkWithoutRequestIsDropped(): void
     {
-        $extension = new HtmlToTextExtension(new SiteUrl(self::createStub(Canonical::class), new RequestStack()));
+        $extension = new HtmlToTextExtension(new SiteUrl(self::createStub(Canonical::class), Requests::stack()));
 
         self::assertSame('About', $extension->htmlToText('<a href="/about">About</a>'));
     }
@@ -190,6 +195,9 @@ final class HtmlToTextExtensionTest extends TestCase
     public static function markdownUrlCases(): iterable
     {
         yield 'https' => ['https://example.org/page', 'https://example.org/page'];
+        yield 'letters stay readable' => ['https://example.org/žluť', 'https://example.org/žluť'];
+        yield 'backslash' => ['https://example.org/a\\', 'https://example.org/a%5C'];
+        yield 'spaces of any kind' => ["https://example.org/a\u{a0}b\u{2009}c", 'https://example.org/a%C2%A0b%E2%80%89c'];
         yield 'bare host gets https' => ['www.band.cz', 'https://www.band.cz'];
         yield 'bare host with path' => ['band.cz/tour?x=1', 'https://band.cz/tour?x=1'];
         yield 'site-relative' => ['/tickets', 'https://example.com/tickets'];

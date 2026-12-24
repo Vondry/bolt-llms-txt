@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tomvondracek\LlmsTxt\Tests;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -79,5 +80,23 @@ final class LlmsTxtResponseTest extends TestCase
     public function testNormalizeKeepsInnerTrailingSpacesAndSingleBlankLines(): void
     {
         self::assertSame("a  \nb\n  \nc\n", LlmsTxtResponse::normalize("a  \nb\n  \nc"));
+    }
+
+    /**
+     * Apache's mod_deflate marks the ETag of a compressed response, and nginx makes it a weak one.
+     */
+    #[TestWith(['"%s-gzip"', Response::HTTP_NOT_MODIFIED])]
+    #[TestWith(['"%s-br"', Response::HTTP_NOT_MODIFIED])]
+    #[TestWith(['W/"%s"', Response::HTTP_NOT_MODIFIED])]
+    #[TestWith(['"other", "%s-gzip"', Response::HTTP_NOT_MODIFIED])]
+    #[TestWith(['"%s-old"', Response::HTTP_OK])]
+    public function testEtagOfACompressedResponse(string $header, int $status): void
+    {
+        $request = Request::create('/llms.txt');
+        $header = sprintf($header, hash('xxh128', "# Site\n"));
+        $request->headers->set('If-None-Match', $header);
+
+        self::assertSame($status, LlmsTxtResponse::create("# Site\n", 3600, $request)->getStatusCode());
+        self::assertSame($header, $request->headers->get('If-None-Match'), 'the request is left as it was');
     }
 }

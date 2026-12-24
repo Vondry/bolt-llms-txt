@@ -6,9 +6,11 @@ namespace Tomvondracek\LlmsTxt\Tests\Controller;
 
 use Bolt\Canonical;
 use Bolt\Configuration\Config;
+use Closure;
 use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use Symfony\Bridge\Twig\Extension\TranslationExtension;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapter;
@@ -18,11 +20,12 @@ use Symfony\Component\DependencyInjection\ParameterBag\ContainerBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\User\InMemoryUser;
 use Symfony\Component\Translation\Loader\ArrayLoader as TranslationArrayLoader;
 use Symfony\Component\Translation\LocaleSwitcher;
@@ -31,12 +34,15 @@ use Tomvondracek\LlmsTxt\Controller\LlmsTxtController;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 use Tomvondracek\LlmsTxt\LlmsTxtConfigLoader;
 use Tomvondracek\LlmsTxt\SiteUrl;
+use Tomvondracek\LlmsTxt\Tests\Fixtures\MemoryLogger;
+use Tomvondracek\LlmsTxt\Tests\Fixtures\Requests;
 use Twig\Environment;
 use Twig\Error\LoaderError;
 use Twig\Loader\ArrayLoader;
 use Twig\Loader\ChainLoader;
 use Twig\Loader\FilesystemLoader;
 use Twig\Loader\LoaderInterface;
+use Twig\TwigFunction;
 
 final class LlmsTxtControllerTest extends TestCase
 {
@@ -55,6 +61,13 @@ final class LlmsTxtControllerTest extends TestCase
     private MockClock $clock;
     private bool $debug = false;
     private LlmsTxtCache $cache;
+    private ArrayAdapter $pool;
+    private MemoryLogger $logger;
+
+    /** @var list<string> */
+    private array $granted = [];
+
+    private ?Closure $onRender = null;
 
     protected function setUp(): void
     {
@@ -71,7 +84,9 @@ final class LlmsTxtControllerTest extends TestCase
         ], 'en');
 
         $this->clock = new MockClock('2026-03-01 12:00:00', 'UTC');
-        $this->cache = new LlmsTxtCache(new TagAwareAdapter(new ArrayAdapter()));
+        $this->pool = new ArrayAdapter();
+        $this->cache = new LlmsTxtCache(new TagAwareAdapter($this->pool));
+        $this->logger = new MemoryLogger();
     }
 
     protected function tearDown(): void
@@ -387,7 +402,7 @@ final class LlmsTxtControllerTest extends TestCase
         ])->getContent());
     }
 
-    public function testHostLocaleTemplateAndDateHaveTheirOwnEntries(): void
+    public function testHostLocaleAndTemplateHaveTheirOwnEntries(): void
     {
         $templates = [
             'llms.txt.twig' => '{{ app_host }} {{ locale }} {{ today }}',
@@ -409,9 +424,6 @@ final class LlmsTxtControllerTest extends TestCase
             'template' => 'llms-full.txt.twig',
         ]);
         self::assertSame("full\n", $this->invoke($templates, $otherTemplate)->getContent());
-
-        $this->clock->modify('+1 day');
-        self::assertSame("example.com cs 2026-03-02\n", $this->invoke($templates)->getContent());
     }
 
     /**
@@ -424,6 +436,11 @@ final class LlmsTxtControllerTest extends TestCase
         $twig = new Environment($loader ?? new ArrayLoader($templates));
         $twig->addExtension(new TranslationExtension($this->translator));
         $twig->addGlobal('app_host', $request->getHost());
+        $twig->addFunction(new TwigFunction('rendered', function (): string {
+            $this->onRender?->__invoke();
+
+            return '';
+        }));
 
         $boltConfig = self::createStub(Config::class);
         $boltConfig->method('getPath')
@@ -433,8 +450,13 @@ final class LlmsTxtControllerTest extends TestCase
 
         $canonical = self::createStub(Canonical::class);
         $canonical->method('get')
-            ->willReturn($this->canonicalHomepage);
-        $requestStack = new RequestStack([$request]);
+            ->willReturnCallback(fn (?string $route = null, array $params = []): ?string => $route === 'homepage_locale'
+                ? 'homepage_locale ' . (is_string($params['_locale'] ?? null) ? $params['_locale'] : '')
+                : $this->canonicalHomepage);
+        $authorization = self::createStub(AuthorizationCheckerInterface::class);
+        $authorization->method('isGranted')
+            ->willReturnCallback(fn (string $attribute): bool => in_array($attribute, $this->granted, true));
+        $requestStack = Requests::stack($request);
 
         $parameters = new ContainerBag(new Container(new ParameterBag([
             'locale' => 'cs',
@@ -452,8 +474,150 @@ final class LlmsTxtControllerTest extends TestCase
             new SiteUrl($canonical, $requestStack),
             $this->clock,
             $this->cache,
+            $authorization,
+            $this->logger,
         );
 
         return $controller($request);
+    }
+
+    /**
+     * Bolt's own check covers only its frontend zone, which this controller is not in.
+     */
+    public function testASiteInMaintenanceModeShowsNothing(): void
+    {
+        $templates = [
+            'llms.txt.twig' => '# Secret launch',
+        ];
+        $this->invoke($templates);
+        $this->boltConfig['general/maintenance_mode'] = true;
+
+        try {
+            $this->invoke($templates);
+            self::fail('No exception, although there is a cached copy.');
+        } catch (HttpException $exception) {
+            self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $exception->getStatusCode());
+        }
+
+        $this->granted = ['maintenance-mode'];
+        self::assertSame("# Secret launch\n", $this->invoke($templates)->getContent());
+    }
+
+    /**
+     * Anyone can send a made-up Host header, and each copy would stay on the disk.
+     */
+    public function testOnlyTheCanonicalHostIsStored(): void
+    {
+        $this->canonicalHomepage = 'https://example.com/';
+        $this->boltConfig['general/canonical'] = 'https://example.com';
+
+        self::assertSame(3, $this->renderings(['a.test', 'b.test', 'a.test']), 'rendered every time');
+        self::assertSame(1, $this->renderings(['example.com', 'example.com']));
+        self::assertSame([], $this->logger->messages);
+    }
+
+    public function testWithoutACanonicalHostOnlyAFewAreStored(): void
+    {
+        $hosts = array_map(static fn (int $i): string => "host-{$i}.test", range(1, 50));
+        $this->renderings($hosts);
+
+        $stored = 50 - $this->renderings($hosts);
+        self::assertGreaterThanOrEqual(2, $stored, 'www and non-www');
+        self::assertLessThanOrEqual(10, $stored);
+        self::assertStringContainsString('general/canonical', implode("\n", $this->logger->messages));
+    }
+
+    /**
+     * Otherwise a visitor could see content of twice that age.
+     */
+    public function testMaxAgeIsWhatIsLeftOfTheCopy(): void
+    {
+        $templates = [
+            'llms.txt.twig' => '# Site',
+        ];
+        self::assertSame('3600', $this->invoke($templates)->headers->getCacheControlDirective('max-age'));
+
+        $this->clock->modify('+10 minutes');
+        self::assertSame('3000', $this->invoke($templates)->headers->getCacheControlDirective('max-age'));
+    }
+
+    /**
+     * `today` is in the text, so a copy ends with the day. The next one takes its place: with a key
+     * per day, the old ones would pile up on the disk.
+     */
+    public function testACopyEndsAtMidnightAndIsReplaced(): void
+    {
+        $templates = [
+            'llms.txt.twig' => '{{ today }}',
+        ];
+        // 23:50 in Prague.
+        $this->clock = new MockClock('2026-03-01 22:50:00', 'UTC');
+        $this->invoke($templates);
+        $expiries = array_filter($this->expiries(), static fn (mixed $expiry): bool => $expiry !== PHP_INT_MAX);
+        self::assertNotEmpty($expiries);
+        self::assertEqualsWithDelta(microtime(true) + 600, min($expiries), 5);
+        $keys = array_keys($this->pool->getValues());
+
+        $this->clock->modify('+20 minutes');
+        // The pool has its own idea of the time.
+        $this->pool->clear();
+        self::assertSame("2026-03-02\n", $this->invoke($templates)->getContent());
+        self::assertSame(self::bodies($keys), self::bodies(array_keys($this->pool->getValues())));
+    }
+
+    public function testTheTemplateKnowsTheDefaultLocaleAndTheHomepageOfItsLanguage(): void
+    {
+        $this->boltConfig['general/canonical'] = 'https://example.com';
+        $request = Request::create('https://example.com/llms.txt');
+        $request->attributes->set('_route_params', [
+            'locale' => 'en',
+        ]);
+
+        self::assertSame("cs homepage_locale en\n", $this->invoke([
+            'llms.txt.twig' => '{{ defaultLocale }} {{ homepageUrl }}',
+        ], $request)->getContent());
+    }
+
+    /**
+     * @param list<string> $hosts
+     */
+    private function renderings(array $hosts): int
+    {
+        $count = 0;
+        foreach ($hosts as $host) {
+            $twig = [
+                'llms.txt.twig' => '{{ rendered() }}',
+            ];
+            $this->onRender = static function () use (&$count): void {
+                ++$count;
+            };
+            $this->invoke($twig, Request::create("https://{$host}/llms.txt"));
+        }
+
+        return $count;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function expiries(): array
+    {
+        $expiries = (new ReflectionProperty(ArrayAdapter::class, 'expiries'))->getValue($this->pool);
+        self::assertIsArray($expiries);
+
+        return $expiries;
+    }
+
+    /**
+     * @param list<array-key> $keys
+     *
+     * @return list<array-key>
+     */
+    private static function bodies(array $keys): array
+    {
+        $bodies = array_values(array_filter($keys, static fn (int|string $key): bool => preg_match('/[0-9a-f]{32}/', (string) $key) === 1));
+        sort($bodies);
+
+        return $bodies;
     }
 }

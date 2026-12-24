@@ -21,6 +21,7 @@ final class LlmsTxtResponse
     public const CONTENT_TYPE = 'text/plain; charset=UTF-8';
 
     /**
+     * @param int  $maxAge how long the response may still be kept; for a cached body, what is left
      * @param bool $shared whether the body is the same for every visitor, so shared
      *                     caches may store it; false for a logged-in user
      */
@@ -49,7 +50,15 @@ final class LlmsTxtResponse
             $response->setPrivate();
         }
 
-        $response->isNotModified($request);
+        // Apache's mod_deflate adds `-gzip` to the ETag of a response it compresses, and gets it back
+        // like that. On a copy: isNotModified() reads the header from the request.
+        $conditional = clone $request;
+        $etags = $request->headers->get('If-None-Match');
+        if ($etags !== null) {
+            $conditional->headers->set('If-None-Match', preg_replace('/-(?:gzip|br|zstd|deflate)"/', '"', $etags) ?? $etags);
+        }
+
+        $response->isNotModified($conditional);
 
         return $response;
     }

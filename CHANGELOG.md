@@ -6,6 +6,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrading
+
+- Set `canonical` in `config/bolt/config.yaml`, with its scheme, if you have not yet. The extension
+  now logs a warning when it is missing.
+- The shipped template prints an excerpt only from fields with a name like `teaser`, `intro`,
+  `description`, `content` or `body`. If yours are called something else, copy the template into your
+  theme and change `publicFields`.
+
+### Security
+
+- A site in maintenance mode answers with 503 for `/llms.txt` too.
+- Made-up Host headers no longer fill the cache: with `canonical` only the copy for that host is
+  stored, without it at most eight.
+- The shipped template no longer publishes the first text field of a record, whatever it is. That
+  could be a note for editors.
+- Requires Twig 3.32.1 or newer, which fixes four security vulnerabilities. If your site has an older
+  Twig, update with `-W`.
+
+### Added
+
+- `llms_records('pages', 1000)` loads records with their fields in a handful of queries instead of
+  about four for each record. The shipped template uses it.
+- Template variables `homepageUrl` and `defaultLocale`.
+
+### Fixed
+
+- With a second language as `locale`, the shipped template lists only the ContentTypes that exist in
+  it, and links the homepage of that language.
+- A record saved while the file is being rendered no longer stays missing until `max_age`.
+- `max-age` is what is left of the cached copy's time. A visitor could see a file of twice that age.
+- The cache is dropped after a change also when `extensions:configure` has not been run.
+- Revalidation gives a 304 behind Apache with `mod_deflate`.
+- The cache no longer leaves a file behind every day.
+- Words no longer run together around `<details>`, `<summary>`, `<header>`, `<main>` and other
+  elements that were missing.
+- A backslash or a non-breaking space in a URL no longer breaks the link.
+
+### Development
+
+- The shipped template is tested with Bolt's own query and entities on SQLite.
+- CI also tests Bolt 6.0 with the lowest supported versions.
+
 ## [1.1.7] - 2026-12-20
 
 ### Development

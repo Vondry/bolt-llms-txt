@@ -36,6 +36,17 @@ final readonly class SiteUrl
     }
 
     /**
+     * The homepage in one of the site's languages: `https://example.com/`, or
+     * `https://example.com/en/`.
+     */
+    public function homepageIn(string $locale): ?string
+    {
+        return $this->canonical->get('homepage_locale', [
+            '_locale' => $locale,
+        ]);
+    }
+
+    /**
      * `scheme://host[:port]` of the homepage, which site-relative links (`/about`)
      * are resolved against; they already contain the base path.
      */
@@ -47,5 +58,21 @@ final readonly class SiteUrl
         }
 
         return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    /**
+     * Whether a URL is on this host. `general/canonical` can have a host with accents,
+     * a request has it in Punycode.
+     */
+    public static function isSameHost(?string $url, string $host): bool
+    {
+        $urlHost = parse_url($url ?? '', PHP_URL_HOST);
+        if (! is_string($urlHost)) {
+            return false;
+        }
+
+        $ascii = function_exists('idn_to_ascii') ? idn_to_ascii($urlHost) : false;
+
+        return strcasecmp($ascii === false ? $urlHost : $ascii, $host) === 0;
     }
 }

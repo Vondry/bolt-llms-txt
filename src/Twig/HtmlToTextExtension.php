@@ -82,6 +82,20 @@ final class HtmlToTextExtension extends AbstractExtension
         'article' => '.',
         'address' => '.',
         'hr' => '.',
+        'main' => '.',
+        'header' => '.',
+        'footer' => '.',
+        'aside' => '.',
+        'nav' => '.',
+        'center' => '.',
+        'details' => '.',
+        'summary' => ':',
+        'dialog' => '.',
+        'form' => '.',
+        'fieldset' => '.',
+        'legend' => ':',
+        'label' => ';',
+        'button' => ';',
     ];
 
     /**
@@ -285,8 +299,9 @@ final class HtmlToTextExtension extends AbstractExtension
             return null;
         }
 
-        // Spaces, parentheses and angle brackets would end the (url) or <autolink> early.
-        return preg_replace_callback('/[\x00-\x20()<>]/', static fn (array $match): string => rawurlencode($match[0]), $href) ?? $href;
+        // Spaces, parentheses and angle brackets would end the (url) or <autolink> early, and a backslash
+        // would escape what follows it. Letters like `ž` stay readable.
+        return preg_replace_callback('/[\x00-\x20\x7F\x5C()<>\p{Z}\p{Cc}]/u', static fn (array $match): string => rawurlencode($match[0]), $href) ?? $href;
     }
 
     /**

@@ -7,8 +7,8 @@ namespace Tomvondracek\LlmsTxt\Tests;
 use Bolt\Canonical;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\RequestStack;
 use Tomvondracek\LlmsTxt\SiteUrl;
+use Tomvondracek\LlmsTxt\Tests\Fixtures\Requests;
 
 final class SiteUrlTest extends TestCase
 {
@@ -42,7 +42,7 @@ final class SiteUrlTest extends TestCase
 
     private function siteUrl(?Request $request, ?string $canonicalHomepage): SiteUrl
     {
-        $requestStack = new RequestStack();
+        $requestStack = Requests::stack();
         if ($request instanceof Request) {
             $requestStack->push($request);
         }

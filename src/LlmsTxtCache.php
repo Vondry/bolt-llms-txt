@@ -20,6 +20,16 @@ final readonly class LlmsTxtCache
 {
     public const TAG = 'llms_txt';
 
+    /**
+     * Origins (`scheme://host`) whose copies are stored while `general/canonical` is not set:
+     * enough for http and https, with and without www. Anyone can send a made-up Host header, and
+     * each would add another copy.
+     */
+    public const MAX_ORIGINS = 8;
+
+    private const MARKER = 'llms_txt.marker';
+    private const ORIGINS = 'llms_txt.origins';
+
     public function __construct(
         private TagAwareCacheInterface $cache,
     ) {
@@ -27,30 +37,73 @@ final readonly class LlmsTxtCache
 
     /**
      * The cached body for `$key`, or the result of `$render`, kept for `$ttl`
-     * seconds. Concurrent misses render once (the cache contracts lock).
+     * seconds, with the time it was rendered. Concurrent misses render once (the
+     * cache contracts lock).
      *
      * @param array<array-key, mixed> $key everything the body depends on
+     * @param int $now the current timestamp
      * @param callable(): string $render
+     *
+     * @return array{body: string, renderedAt: int}
      */
-    public function get(array $key, int $ttl, callable $render): string
+    public function get(array $key, int $ttl, int $now, callable $render): array
     {
+        $generate = static fn (): array => [
+            'body' => $render(),
+            'renderedAt' => $now,
+        ];
+
         if ($ttl < 1) {
-            return $render();
+            return $generate();
         }
 
         return $this->cache->get(
-            'llms_txt.' . hash('xxh128', serialize($key)),
-            static function (ItemInterface $item) use ($ttl, $render): string {
+            'llms_txt.copy.' . hash('xxh128', serialize($key)),
+            function (ItemInterface $item, bool &$save) use ($ttl, $generate): array {
                 $item->expiresAfter($ttl);
                 $item->tag(self::TAG);
 
-                return $render();
+                // The tag gets its version when the entry is saved, so a change during the rendering
+                // would not be noticed: the entry would be outdated but valid.
+                $marker = $this->marker();
+                $copy = $generate();
+                $save = $this->marker() === $marker;
+
+                return $copy;
             }
         );
     }
 
+    /**
+     * The origins whose copies are stored while `general/canonical` is not set.
+     *
+     * @return list<string>
+     */
+    public function origins(): array
+    {
+        return $this->cache->get(self::ORIGINS, static fn (): array => []);
+    }
+
+    public function addOrigin(string $origin, int $ttl): void
+    {
+        $origins = [...$this->origins(), $origin];
+
+        // INF: store it again, although there is a value.
+        $this->cache->get(self::ORIGINS, static function (ItemInterface $item) use ($origins, $ttl): array {
+            $item->expiresAfter($ttl);
+
+            return $origins;
+        }, INF);
+    }
+
     public function invalidate(): void
     {
+        $this->cache->delete(self::MARKER);
         $this->cache->invalidateTags([self::TAG]);
+    }
+
+    private function marker(): string
+    {
+        return $this->cache->get(self::MARKER, static fn (): string => bin2hex(random_bytes(8)));
     }
 }

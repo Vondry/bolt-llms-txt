@@ -10,8 +10,10 @@ use Bolt\Entity\FieldTranslation;
 use Bolt\Entity\Media;
 use Bolt\Entity\Relation;
 use Bolt\Entity\Taxonomy;
+use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Event\PostFlushEventArgs;
+use Doctrine\ORM\Events;
 use Doctrine\ORM\PersistentCollection;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 
@@ -24,8 +26,10 @@ use Tomvondracek\LlmsTxt\LlmsTxtCache;
  * Not caught: Bolt's timed (de)publishing, a plain SQL update. That shows up when
  * the entry expires, after `max_age` at most.
  *
- * Registered for Doctrine's onFlush and postFlush in config/services.yaml.
+ * Registered by its attributes, so it works without the copy of config/services.yaml in the project.
  */
+#[AsDoctrineListener(event: Events::onFlush)]
+#[AsDoctrineListener(event: Events::postFlush)]
 final class ContentChangeListener
 {
     private const ENTITIES = [Content::class, Field::class, FieldTranslation::class, Taxonomy::class, Relation::class, Media::class];

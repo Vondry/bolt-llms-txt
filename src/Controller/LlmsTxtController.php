@@ -10,11 +10,14 @@ use DateTimeZone;
 use Exception;
 use LogicException;
 use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\ParameterBag\ContainerBagInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Translation\LocaleSwitcher;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 use Tomvondracek\LlmsTxt\LlmsTxtConfig;
@@ -62,6 +65,8 @@ final class LlmsTxtController extends ExtensionController
         private readonly SiteUrl $siteUrl,
         private readonly ClockInterface $clock,
         private readonly LlmsTxtCache $cache,
+        private readonly AuthorizationCheckerInterface $authorizationChecker,
+        private readonly LoggerInterface $logger,
     ) {
         parent::__construct($config);
     }
@@ -77,6 +82,7 @@ final class LlmsTxtController extends ExtensionController
             throw $this->createNotFoundException('llms.txt is disabled.');
         }
 
+        $this->denyDuringMaintenance();
         $request->attributes->set(self::REQUEST_ATTRIBUTE, true);
 
         $locale = $this->locale($config);
@@ -96,7 +102,9 @@ final class LlmsTxtController extends ExtensionController
             'today' => $now->format('Y-m-d'),
             'now' => $now,
             'baseUrl' => $this->siteUrl->homepage() ?? $request->getSchemeAndHttpHost() . $request->getBasePath(),
+            'homepageUrl' => $this->siteUrl->homepageIn($locale),
             'locale' => $locale,
+            'defaultLocale' => $this->parameters->get('locale'),
         ];
 
         // The translator (`__()`, `|trans`) and the Intl filters follow the
@@ -112,17 +120,70 @@ final class LlmsTxtController extends ExtensionController
 
         // Logged-in users (editors checking their changes) and debug mode (template
         // changes) always get a fresh rendering.
-        $body = $shared && $this->parameters->get('kernel.debug') !== true
-            ? $this->cache->get([
-                $templates,
-                $locale,
-                $context['today'],
-                $context['baseUrl'],
-                $request->getSchemeAndHttpHost() . $request->getBasePath(),
-            ], $config->maxAge, $render)
-            : $render();
+        $isCached = $shared && $this->parameters->get('kernel.debug') !== true;
 
-        return LlmsTxtResponse::create($body, $config->maxAge, $request, $shared);
+        // `today` can be in the text, so a copy ends with the day. It is not part of the key:
+        // the copy of the next day takes its place instead of adding a file.
+        $untilMidnight = $now->modify('tomorrow')
+            ->getTimestamp() - $now->getTimestamp();
+        $copy = $this->cache->get([
+            $templates,
+            $locale,
+            $context['baseUrl'],
+            $request->getSchemeAndHttpHost() . $request->getBasePath(),
+        ], $isCached && $this->mayStore($request, $config->maxAge) ? min($config->maxAge, $untilMidnight) : 0, $now->getTimestamp(), $render);
+
+        // A proxy must not add its whole `max_age` to the age of the copy.
+        $age = max(0, $now->getTimestamp() - $copy['renderedAt']);
+
+        return LlmsTxtResponse::create($copy['body'], max(0, $config->maxAge - $age), $request, $shared);
+    }
+
+    /**
+     * Bolt's MaintenanceModeSubscriber answers for the controllers in its frontend
+     * zone only. This file would tell what is on a closed site.
+     */
+    private function denyDuringMaintenance(): void
+    {
+        // Any value that is not empty, as in MaintenanceModeSubscriber.
+        $isInMaintenance = (bool) $this->boltConfig->get('general/maintenance_mode');
+        if ($isInMaintenance && ! $this->authorizationChecker->isGranted('maintenance-mode')) {
+            throw new HttpException(Response::HTTP_SERVICE_UNAVAILABLE, 'Service Unavailable (Maintenance Mode)');
+        }
+    }
+
+    /**
+     * Whether the copy for this host may be stored. Anyone can send a made-up Host
+     * header, and each would leave another file behind. The host can't be left out of
+     * the key instead: a template may print it.
+     */
+    private function mayStore(Request $request, int $ttl): bool
+    {
+        if ($ttl < 1) {
+            return false;
+        }
+
+        $canonical = $this->boltConfig->get('general/canonical');
+        if (is_string($canonical) && $canonical !== '') {
+            return SiteUrl::isSameHost($this->siteUrl->homepage(), $request->getHost());
+        }
+
+        $origin = $request->getSchemeAndHttpHost();
+        $origins = $this->cache->origins();
+        if (in_array($origin, $origins, true)) {
+            return true;
+        }
+
+        if (count($origins) >= LlmsTxtCache::MAX_ORIGINS) {
+            return false;
+        }
+
+        $this->cache->addOrigin($origin, $ttl);
+        $this->logger->warning('llms.txt: the links start with {origin}, the host of the request, because `general/canonical` in config/bolt/config.yaml is not set. Set it with its scheme, like `https://example.com`.', [
+            'origin' => $origin,
+        ]);
+
+        return true;
     }
 
     /**

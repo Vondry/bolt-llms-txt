@@ -6,12 +6,18 @@ namespace Tomvondracek\LlmsTxt\Tests;
 
 use Bolt\Canonical;
 use Bolt\Configuration\Config;
+use Bolt\Storage\FrontendQueryScope;
+use Bolt\Storage\Query;
+use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 use ReflectionMethod;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -25,6 +31,7 @@ use Symfony\Component\HttpKernel\Controller\ArgumentResolver\ServiceValueResolve
 use Symfony\Component\HttpKernel\DependencyInjection\RegisterControllerArgumentLocatorsPass;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Translation\LocaleSwitcher;
 use Symfony\Component\Yaml\Yaml;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
@@ -115,19 +122,20 @@ final class ConfigServicesTest extends TestCase
         $this->assertControllerIsAutowired($container);
     }
 
-    public function testContentChangeListenerListensToDoctrineFlushes(): void
+    /**
+     * Also without the copy of config/services.yaml, or with one from an older version: nothing would
+     * drop the cached file otherwise.
+     */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testContentChangeListenerListensToDoctrineFlushes(bool $configured): void
     {
-        $definition = $this->compile(true)->getDefinition(ContentChangeListener::class);
+        $events = [];
+        foreach ($this->compile($configured)->getDefinition(ContentChangeListener::class)->getTag('doctrine.event_listener') as $tag) {
+            $events[] = is_array($tag) ? $tag['event'] ?? null : null;
+        }
 
-        self::assertSame([[
-            'event' => 'onFlush',
-        ], [
-            'event' => 'postFlush',
-        ]], $definition->getTag('doctrine.event_listener'));
-        $arguments = $definition->getArguments();
-        self::assertCount(1, $arguments);
-        self::assertInstanceOf(Reference::class, $arguments[0]);
-        self::assertSame(LlmsTxtCache::class, (string) $arguments[0]);
+        self::assertSame(['onFlush', 'postFlush'], $events);
     }
 
     private function compile(bool $configured): ContainerBuilder
@@ -139,13 +147,19 @@ final class ConfigServicesTest extends TestCase
         $container->setParameter('locales_array', ['cs', 'en']);
 
         // Services of FrameworkBundle, SecurityBundle, TwigBundle and Bolt.
-        foreach ([ContainerInterface::class, Config::class, Environment::class, Canonical::class, RequestStack::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, ClockInterface::class, TagAwareCacheInterface::class] as $service) {
+        foreach ([ContainerInterface::class, Config::class, Environment::class, Canonical::class, RequestStack::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, ClockInterface::class, TagAwareCacheInterface::class, AuthorizationCheckerInterface::class, LoggerInterface::class, Query::class, FrontendQueryScope::class] as $service) {
             $container->register($service)
                 ->setSynthetic(true);
         }
         $container->registerForAutoconfiguration(AbstractController::class)
             ->addTag('controller.service_arguments')
             ->addTag('container.service_subscriber');
+        // As DoctrineBundle does it.
+        $container->registerAttributeForAutoconfiguration(AsDoctrineListener::class, static function (ChildDefinition $definition, AsDoctrineListener $attribute): void {
+            $definition->addTag('doctrine.event_listener', [
+                'event' => $attribute->event,
+            ]);
+        });
         $container->register('argument_resolver.service', ServiceValueResolver::class)
             ->addArgument(null);
         $container->addCompilerPass(new RegisterControllerArgumentLocatorsPass());
@@ -198,7 +212,7 @@ final class ConfigServicesTest extends TestCase
         $arguments = $container->getDefinition(LlmsTxtController::class)->getArguments();
 
         self::assertEquals(
-            [Config::class, Environment::class, LlmsTxtConfigLoader::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, SiteUrl::class, ClockInterface::class, LlmsTxtCache::class],
+            [Config::class, Environment::class, LlmsTxtConfigLoader::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, SiteUrl::class, ClockInterface::class, LlmsTxtCache::class, AuthorizationCheckerInterface::class, LoggerInterface::class],
             // Services used once are inlined as their definition.
             array_map(static fn (mixed $argument): ?string => match (true) {
                 $argument instanceof Reference => (string) $argument,
