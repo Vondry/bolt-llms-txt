@@ -36,6 +36,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it, and links the homepage of that language.
 - A record saved while the file is being rendered no longer stays missing until `max_age`.
 - `max-age` is what is left of the cached copy's time. A visitor could see a file of twice that age.
+- Records that Bolt publishes or depublishes on schedule appear and disappear on time, not when
+  `max_age` is over.
 - The cache is dropped after a change also when `extensions:configure` has not been run.
 - Revalidation gives a 304 behind Apache with `mod_deflate`.
 - The cache no longer leaves a file behind every day.
@@ -45,7 +47,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Development
 
-- The shipped template is tested with Bolt's own query and entities on SQLite.
+- The shipped template is tested with Bolt's own query and entities on SQLite, and `/llms.txt` with
+  requests through Bolt's kernel.
 - CI also tests Bolt 6.0 with the lowest supported versions.
 
 ## [1.1.7] - 2026-12-20

@@ -36,7 +36,7 @@ final class ContentChangeListenerTest extends TestCase
     protected function setUp(): void
     {
         $this->cache = new LlmsTxtCache(new TagAwareAdapter(new ArrayAdapter()));
-        $this->cache->get(['key'], 60, 1000, static fn (): string => 'cached');
+        $this->cache->get(['key'], 1000, static fn (): array => self::copy('cached'));
     }
 
     /**
@@ -69,7 +69,7 @@ final class ContentChangeListenerTest extends TestCase
         $this->flush(insertions: [$this->entity(Content::class)]);
         self::assertSame('fresh', $this->cached());
 
-        $this->cache->get(['key'], 60, 1000, static fn (): string => 'cached again');
+        $this->cache->get(['key'], 1000, static fn (): array => self::copy('cached again'));
         $this->flush(deletions: [$this->entity(Content::class)]);
         self::assertSame('fresh', $this->cached());
     }
@@ -94,7 +94,7 @@ final class ContentChangeListenerTest extends TestCase
         $listener->onFlush($this->onFlush(updates: [$this->entity(Content::class)]));
         $listener->postFlush(new PostFlushEventArgs(self::createStub(EntityManagerInterface::class)));
 
-        $this->cache->get(['key'], 60, 1000, static fn (): string => 'cached again');
+        $this->cache->get(['key'], 1000, static fn (): array => self::copy('cached again'));
         $listener->onFlush($this->onFlush(updates: [$this->entity(User::class)]));
         $listener->postFlush(new PostFlushEventArgs(self::createStub(EntityManagerInterface::class)));
 
@@ -176,6 +176,17 @@ final class ContentChangeListenerTest extends TestCase
 
     private function cached(): string
     {
-        return $this->cache->get(['key'], 60, 1000, static fn (): string => 'fresh')['body'];
+        return $this->cache->get(['key'], 1000, static fn (): array => self::copy('fresh'))['body'];
+    }
+
+    /**
+     * @return array{body: string, until: int}
+     */
+    private static function copy(string $body): array
+    {
+        return [
+            'body' => $body,
+            'until' => 1060,
+        ];
     }
 }

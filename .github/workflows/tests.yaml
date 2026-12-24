@@ -74,8 +74,9 @@ jobs:
 
       - run: composer update --prefer-lowest --prefer-stable --no-progress --no-interaction
 
-      # Old packages use what newer ones deprecate; that is not ours to fix.
-      - run: vendor/bin/phpunit --colors=always --do-not-fail-on-deprecation
+      # Old packages use what newer ones deprecate; that is not ours to fix. The tests with Bolt's kernel
+      # have the project configuration for the newest versions.
+      - run: vendor/bin/phpunit --colors=always --do-not-fail-on-deprecation --exclude-group=bolt
 
   coverage:
     name: Coverage

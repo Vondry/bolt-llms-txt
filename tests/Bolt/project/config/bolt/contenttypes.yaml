@@ -1,0 +1,16 @@
+pages:
+  name: Pages
+  singular_name: Page
+  locales: [cs, en]
+  fields:
+    title: { type: text, localize: true }
+    teaser: { type: textarea, localize: true }
+    slug: { type: slug, uses: title }
+
+# Only in the default language.
+news:
+  name: News
+  singular_name: News item
+  fields:
+    title: { type: text }
+    slug: { type: slug, uses: title }

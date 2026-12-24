@@ -24,15 +24,15 @@ final class LlmsTxtCacheTest extends TestCase
 
     public function testRendersOncePerKey(): void
     {
-        self::assertSame('body 1', $this->cache->get(['a'], 60, 1000, $this->render(...))['body']);
-        self::assertSame('body 1', $this->cache->get(['a'], 60, 1000, $this->render(...))['body']);
-        self::assertSame('body 2', $this->cache->get(['b'], 60, 1000, $this->render(...))['body'], 'another key, another entry');
+        self::assertSame('body 1', $this->cache->get(['a'], 1000, $this->render(...))['body']);
+        self::assertSame('body 1', $this->cache->get(['a'], 1000, $this->render(...))['body']);
+        self::assertSame('body 2', $this->cache->get(['b'], 1000, $this->render(...))['body'], 'another key, another entry');
         self::assertSame(2, $this->renders);
     }
 
-    public function testEntryExpiresAfterTheTtl(): void
+    public function testEntryExpiresWhenTheRenderingSays(): void
     {
-        $this->cache->get(['a'], 600, 1000, $this->render(...));
+        $this->cache->get(['a'], 1000, $this->render(...));
 
         $expiries = (new ReflectionProperty(ArrayAdapter::class, 'expiries'))->getValue($this->pool);
         self::assertIsArray($expiries);
@@ -41,29 +41,26 @@ final class LlmsTxtCacheTest extends TestCase
         self::assertEqualsWithDelta(microtime(true) + 600, reset($bodyExpiries), 5);
     }
 
-    public function testZeroTtlRendersEveryTime(): void
-    {
-        $this->cache->get(['a'], 0, 1000, $this->render(...));
-        $this->cache->get(['a'], 0, 1000, $this->render(...));
-
-        self::assertSame(2, $this->renders);
-        self::assertSame([], $this->pool->getValues(), 'nothing stored');
-    }
-
     public function testInvalidateDropsAllEntries(): void
     {
-        $this->cache->get(['a'], 60, 1000, $this->render(...));
-        $this->cache->get(['b'], 60, 1000, $this->render(...));
+        $this->cache->get(['a'], 1000, $this->render(...));
+        $this->cache->get(['b'], 1000, $this->render(...));
 
         $this->cache->invalidate();
 
-        self::assertSame('body 3', $this->cache->get(['a'], 60, 1000, $this->render(...))['body']);
-        self::assertSame('body 4', $this->cache->get(['b'], 60, 1000, $this->render(...))['body']);
+        self::assertSame('body 3', $this->cache->get(['a'], 1000, $this->render(...))['body']);
+        self::assertSame('body 4', $this->cache->get(['b'], 1000, $this->render(...))['body']);
     }
 
-    private function render(): string
+    /**
+     * @return array{body: string, until: int}
+     */
+    private function render(): array
     {
-        return 'body ' . ++$this->renders;
+        return [
+            'body' => 'body ' . ++$this->renders,
+            'until' => 1600,
+        ];
     }
 
     /**
@@ -72,12 +69,15 @@ final class LlmsTxtCacheTest extends TestCase
      */
     public function testAResultThatIsOutdatedWhenItIsReadyIsNotKept(): void
     {
-        $this->cache->get(['a'], 60, 1000, function (): string {
+        $this->cache->get(['a'], 1000, function (): array {
             $this->cache->invalidate();
 
-            return 'outdated';
+            return [
+                'body' => 'outdated',
+                'until' => 1600,
+            ];
         });
 
-        self::assertSame('body 1', $this->cache->get(['a'], 60, 1000, $this->render(...))['body']);
+        self::assertSame('body 1', $this->cache->get(['a'], 1000, $this->render(...))['body']);
     }
 }

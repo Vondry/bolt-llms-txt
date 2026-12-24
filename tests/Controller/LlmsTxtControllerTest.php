@@ -7,6 +7,9 @@ namespace Tomvondracek\LlmsTxt\Tests\Controller;
 use Bolt\Canonical;
 use Bolt\Configuration\Config;
 use Closure;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Query;
+use Doctrine\ORM\QueryBuilder;
 use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\TestCase;
@@ -30,6 +33,7 @@ use Symfony\Component\Security\Core\User\InMemoryUser;
 use Symfony\Component\Translation\Loader\ArrayLoader as TranslationArrayLoader;
 use Symfony\Component\Translation\LocaleSwitcher;
 use Symfony\Component\Translation\Translator;
+use Tomvondracek\LlmsTxt\Content\ScheduledChanges;
 use Tomvondracek\LlmsTxt\Controller\LlmsTxtController;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 use Tomvondracek\LlmsTxt\LlmsTxtConfigLoader;
@@ -68,6 +72,9 @@ final class LlmsTxtControllerTest extends TestCase
     private array $granted = [];
 
     private ?Closure $onRender = null;
+
+    /** The next `published_at` or `depublished_at` in the database, in UTC. */
+    private ?string $scheduled = null;
 
     protected function setUp(): void
     {
@@ -476,9 +483,31 @@ final class LlmsTxtControllerTest extends TestCase
             $this->cache,
             $authorization,
             $this->logger,
+            new ScheduledChanges($this->entityManager()),
         );
 
         return $controller($request);
+    }
+
+    /**
+     * Answers every query with `$this->scheduled`.
+     */
+    private function entityManager(): EntityManagerInterface
+    {
+        $query = self::createStub(Query::class);
+        foreach (['setParameters', 'setFirstResult', 'setMaxResults'] as $method) {
+            $query->method($method)
+                ->willReturnSelf();
+        }
+        $query->method('getSingleScalarResult')
+            ->willReturn($this->scheduled);
+        $entityManager = self::createStub(EntityManagerInterface::class);
+        $entityManager->method('createQuery')
+            ->willReturn($query);
+        $entityManager->method('createQueryBuilder')
+            ->willReturnCallback(static fn (): QueryBuilder => new QueryBuilder($entityManager));
+
+        return $entityManager;
     }
 
     /**
@@ -563,6 +592,23 @@ final class LlmsTxtControllerTest extends TestCase
         $this->pool->clear();
         self::assertSame("2026-03-02\n", $this->invoke($templates)->getContent());
         self::assertSame(self::bodies($keys), self::bodies(array_keys($this->pool->getValues())));
+    }
+
+    /**
+     * Bolt publishes on schedule with a plain SQL update, so nothing drops the copy at that moment.
+     */
+    public function testACopyEndsWithTheNextScheduledPublication(): void
+    {
+        $this->scheduled = '2026-03-01 12:05:00';
+
+        $response = $this->invoke([
+            'llms.txt.twig' => '# Site',
+        ]);
+
+        self::assertSame('301', $response->headers->getCacheControlDirective('max-age'));
+        $expiries = array_filter($this->expiries(), static fn (mixed $expiry): bool => $expiry !== PHP_INT_MAX);
+        self::assertNotEmpty($expiries);
+        self::assertEqualsWithDelta(microtime(true) + 301, min($expiries), 5);
     }
 
     public function testTheTemplateKnowsTheDefaultLocaleAndTheHomepageOfItsLanguage(): void

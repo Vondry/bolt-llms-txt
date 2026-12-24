@@ -144,15 +144,16 @@ an error that names the problem, an empty value means the default.
 
 ### Caching
 
-The rendered file is kept for `max_age` seconds, but not past midnight, because `today` can be in it. Its response says
+The rendered file is kept for `max_age` seconds, but not past midnight, because `today` can be in it, nor past the next
+scheduled publication. Its response says
 how much of that time is left, so nobody sees a file older than `max_age`. Separate copies are kept per template, locale
 and host. They live in the same cache as Bolt's own (its parsed config,
 menus): Symfony's `cache.app` pool, by default files under `var/cache/<env>/pools/app/`, tagged `llms_txt`.
 
 - Saving, deleting or changing the status of content (records, field values and translations, taxonomies, relations,
   media) drops it at once, whether in the editor, with bulk actions or through the API.
-- Bolt's timed publishing and depublishing is a plain SQL update without events; it shows up once the cached copy
-  expires.
+- Bolt publishes and depublishes on schedule with a plain SQL update, without events. A copy therefore ends when the
+  next scheduled change is due, on the server and in browsers and proxies.
 - In maintenance mode the file answers with 503, like the pages.
 - Logged-in users and debug mode (`APP_DEBUG=1`) always get a fresh rendering, so editors see their changes and template
   edits show up immediately.

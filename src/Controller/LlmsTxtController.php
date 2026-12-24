@@ -6,6 +6,7 @@ namespace Tomvondracek\LlmsTxt\Controller;
 
 use Bolt\Configuration\Config;
 use Bolt\Extension\ExtensionController;
+use DateTimeImmutable;
 use DateTimeZone;
 use Exception;
 use LogicException;
@@ -19,6 +20,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Translation\LocaleSwitcher;
+use Tomvondracek\LlmsTxt\Content\ScheduledChanges;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 use Tomvondracek\LlmsTxt\LlmsTxtConfig;
 use Tomvondracek\LlmsTxt\LlmsTxtConfigLoader;
@@ -67,6 +69,7 @@ final class LlmsTxtController extends ExtensionController
         private readonly LlmsTxtCache $cache,
         private readonly AuthorizationCheckerInterface $authorizationChecker,
         private readonly LoggerInterface $logger,
+        private readonly ScheduledChanges $scheduledChanges,
     ) {
         parent::__construct($config);
     }
@@ -109,10 +112,13 @@ final class LlmsTxtController extends ExtensionController
 
         // The translator (`__()`, `|trans`) and the Intl filters follow the
         // request's original locale; switch them for the rendering only.
-        $render = fn (): string => $this->localeSwitcher->runWithLocale(
-            $locale,
-            fn (): string => $this->renderTemplate($templates, $context)
-        );
+        $render = fn (): array => [
+            'body' => $this->localeSwitcher->runWithLocale(
+                $locale,
+                fn (): string => $this->renderTemplate($templates, $context)
+            ),
+            'until' => $this->validUntil($now, $config->maxAge),
+        ];
 
         // Templates must not depend on who is viewing; should one do so anyway, a
         // logged-in user's copy must not end up in a shared cache.
@@ -122,21 +128,38 @@ final class LlmsTxtController extends ExtensionController
         // changes) always get a fresh rendering.
         $isCached = $shared && $this->parameters->get('kernel.debug') !== true;
 
-        // `today` can be in the text, so a copy ends with the day. It is not part of the key:
-        // the copy of the next day takes its place instead of adding a file.
-        $untilMidnight = $now->modify('tomorrow')
-            ->getTimestamp() - $now->getTimestamp();
-        $copy = $this->cache->get([
-            $templates,
-            $locale,
-            $context['baseUrl'],
-            $request->getSchemeAndHttpHost() . $request->getBasePath(),
-        ], $isCached && $this->mayStore($request, $config->maxAge) ? min($config->maxAge, $untilMidnight) : 0, $now->getTimestamp(), $render);
+        $copy = $isCached && $this->mayStore($request, $config->maxAge)
+            ? $this->cache->get([
+                $templates,
+                $locale,
+                $context['baseUrl'],
+                $request->getSchemeAndHttpHost() . $request->getBasePath(),
+            ], $now->getTimestamp(), $render)
+            : $render();
 
-        // A proxy must not add its whole `max_age` to the age of the copy.
-        $age = max(0, $now->getTimestamp() - $copy['renderedAt']);
+        // What is left of the copy: a proxy must not add its whole `max_age` to the copy's age.
+        return LlmsTxtResponse::create($copy['body'], max(0, $copy['until'] - $now->getTimestamp()), $request, $shared);
+    }
 
-        return LlmsTxtResponse::create($copy['body'], max(0, $config->maxAge - $age), $request, $shared);
+    /**
+     * Until when a file that is rendered now is right: for `max_age`, but not past midnight, because
+     * `today` can be in the text, nor past the next publication that is scheduled in Bolt.
+     *
+     * The day is not part of the cache key: the copy of the next day takes the place of the old one
+     * instead of adding a file.
+     */
+    private function validUntil(DateTimeImmutable $now, int $maxAge): int
+    {
+        if ($maxAge === 0) {
+            return $now->getTimestamp();
+        }
+
+        return min(
+            $now->getTimestamp() + $maxAge,
+            $now->modify('tomorrow')
+                ->getTimestamp(),
+            $this->scheduledChanges->next($now) ?? PHP_INT_MAX,
+        );
     }
 
     /**

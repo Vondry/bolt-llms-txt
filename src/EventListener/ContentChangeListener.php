@@ -23,8 +23,8 @@ use Tomvondracek\LlmsTxt\LlmsTxtCache;
  * events catch every way content changes (the editor, status changes, bulk
  * actions, the API), not only those Bolt dispatches events for.
  *
- * Not caught: Bolt's timed (de)publishing, a plain SQL update. That shows up when
- * the entry expires, after `max_age` at most.
+ * Not caught: Bolt's timed (de)publishing, a plain SQL update. An entry ends when the next one is
+ * due, {@see \Tomvondracek\LlmsTxt\Content\ScheduledChanges}.
  *
  * Registered by its attributes, so it works without the copy of config/services.yaml in the project.
  */

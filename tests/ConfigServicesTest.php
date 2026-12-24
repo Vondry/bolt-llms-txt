@@ -9,6 +9,7 @@ use Bolt\Configuration\Config;
 use Bolt\Storage\FrontendQueryScope;
 use Bolt\Storage\Query;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
+use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
@@ -35,6 +36,7 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Translation\LocaleSwitcher;
 use Symfony\Component\Yaml\Yaml;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
+use Tomvondracek\LlmsTxt\Content\ScheduledChanges;
 use Tomvondracek\LlmsTxt\Controller\LlmsTxtController;
 use Tomvondracek\LlmsTxt\EventListener\ContentChangeListener;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
@@ -148,7 +150,7 @@ final class ConfigServicesTest extends TestCase
         $container->setParameter('locales_array', ['cs', 'en']);
 
         // Services of FrameworkBundle, SecurityBundle, TwigBundle and Bolt.
-        foreach ([ContainerInterface::class, Config::class, Environment::class, Canonical::class, RequestStack::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, ClockInterface::class, TagAwareCacheInterface::class, AuthorizationCheckerInterface::class, LoggerInterface::class, Query::class, FrontendQueryScope::class] as $service) {
+        foreach ([ContainerInterface::class, Config::class, Environment::class, Canonical::class, RequestStack::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, ClockInterface::class, TagAwareCacheInterface::class, AuthorizationCheckerInterface::class, LoggerInterface::class, Query::class, FrontendQueryScope::class, EntityManagerInterface::class] as $service) {
             $container->register($service)
                 ->setSynthetic(true);
         }
@@ -213,7 +215,7 @@ final class ConfigServicesTest extends TestCase
         $arguments = $container->getDefinition(LlmsTxtController::class)->getArguments();
 
         self::assertEquals(
-            [Config::class, Environment::class, LlmsTxtConfigLoader::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, SiteUrl::class, ClockInterface::class, LlmsTxtCache::class, AuthorizationCheckerInterface::class, LoggerInterface::class],
+            [Config::class, Environment::class, LlmsTxtConfigLoader::class, LocaleSwitcher::class, TokenStorageInterface::class, ContainerBagInterface::class, SiteUrl::class, ClockInterface::class, LlmsTxtCache::class, AuthorizationCheckerInterface::class, LoggerInterface::class, ScheduledChanges::class],
             // Services used once are inlined as their definition.
             array_map(static fn (mixed $argument): ?string => match (true) {
                 $argument instanceof Reference => (string) $argument,

@@ -11,8 +11,8 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  * Keeps rendered llms.txt bodies in the app cache, so a request doesn't render the
  * template and query the database again while nothing has changed.
  *
- * An entry lives as long as browsers and proxies may cache the response
- * (`max_age`), so the server is never staler than a shared cache already may be.
+ * An entry lives as long as browsers and proxies may cache the response (at most
+ * `max_age`), so the server is never staler than a shared cache already may be.
  * {@see EventListener\ContentChangeListener} drops all
  * entries as soon as content changes.
  */
@@ -36,37 +36,27 @@ final readonly class LlmsTxtCache
     }
 
     /**
-     * The cached body for `$key`, or the result of `$render`, kept for `$ttl`
-     * seconds, with the time it was rendered. Concurrent misses render once (the
-     * cache contracts lock).
+     * The cached copy for `$key`, or the result of `$render`, kept until the timestamp
+     * it gives as `until`. Concurrent misses render once (the cache contracts lock).
      *
      * @param array<array-key, mixed> $key everything the body depends on
      * @param int $now the current timestamp
-     * @param callable(): string $render
+     * @param callable(): array{body: string, until: int} $render
      *
-     * @return array{body: string, renderedAt: int}
+     * @return array{body: string, until: int}
      */
-    public function get(array $key, int $ttl, int $now, callable $render): array
+    public function get(array $key, int $now, callable $render): array
     {
-        $generate = static fn (): array => [
-            'body' => $render(),
-            'renderedAt' => $now,
-        ];
-
-        if ($ttl < 1) {
-            return $generate();
-        }
-
         return $this->cache->get(
             'llms_txt.copy.' . hash('xxh128', serialize($key)),
-            function (ItemInterface $item, bool &$save) use ($ttl, $generate): array {
-                $item->expiresAfter($ttl);
+            function (ItemInterface $item, bool &$save) use ($now, $render): array {
                 $item->tag(self::TAG);
 
                 // The tag gets its version when the entry is saved, so a change during the rendering
                 // would not be noticed: the entry would be outdated but valid.
                 $marker = $this->marker();
-                $copy = $generate();
+                $copy = $render();
+                $item->expiresAfter($copy['until'] - $now);
                 $save = $this->marker() === $marker;
 
                 return $copy;
