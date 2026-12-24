@@ -19,7 +19,7 @@
 {%- set textFieldTypes = ['text', 'textarea', 'html', 'markdown', 'redactor', 'article'] -%}
 {#- Fields that a page usually shows. Any other can be for editors only, such as a note or a contact,
     and this template can't know. -#}
-{%- set publicFields = ['teaser', 'perex', 'intro', 'introduction', 'summary', 'excerpt', 'description', 'content', 'body', 'text'] -%}
+{%- set publicFields = ['title', 'heading', 'headline', 'subtitle', 'teaser', 'perex', 'intro', 'introduction', 'summary', 'excerpt', 'description', 'content', 'body', 'text'] -%}
 {#- Singletons (e.g. the homepage) and viewless types have no pages of their own to list. A type without
     `locales` exists in the default language only: Bolt redirects its pages there. -#}
 {%- set contentTypes = config.get('contenttypes')|filter(contentType => not contentType.viewless and not contentType.singleton
@@ -43,10 +43,11 @@ This file is generated from the content management system of {{ baseUrl }} and l
 
 {% for record in records %}
 {#- The excerpt is the start of the record's first public text field with content, in the order the
-    ContentType defines its fields. -#}
+    ContentType defines its fields, without the ones that are the link text already. -#}
+{% set titleFields = record|title_fields_names %}
 {% set excerpt = '' %}
 {% for name, field in record.definition.fields|default([]) %}
-{% if excerpt is empty and name in publicFields and field.type in textFieldTypes and record.hasField(name) %}
+{% if excerpt is empty and name in publicFields and name not in titleFields and field.type in textFieldTypes and record.hasField(name) %}
 {% set excerpt = record.field(name)|html_to_text(200) %}
 {% endif %}
 {% endfor %}

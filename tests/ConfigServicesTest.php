@@ -96,11 +96,12 @@ final class ConfigServicesTest extends TestCase
     {
         $attributes = (new ReflectionMethod(LlmsTxtController::class, '__invoke'))->getAttributes(Route::class);
         self::assertCount(1, $attributes);
-        $route = $attributes[0]->newInstance();
-
-        self::assertSame('/llms.txt', $route->path);
-        self::assertSame(LlmsTxtController::ROUTE, $route->name);
-        self::assertSame([Request::METHOD_GET, Request::METHOD_HEAD], $route->methods);
+        // Not from the attribute's object: its properties are private before Symfony 7.4.
+        self::assertSame([
+            '/llms.txt',
+            'name' => LlmsTxtController::ROUTE,
+            'methods' => [Request::METHOD_GET, Request::METHOD_HEAD],
+        ], $attributes[0]->getArguments());
     }
 
     /**

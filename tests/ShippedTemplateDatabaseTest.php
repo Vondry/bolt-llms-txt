@@ -54,6 +54,9 @@ final class ShippedTemplateDatabaseTest extends TestCase
     private Database $database;
     private Environment $twig;
 
+    /** @var list<string> */
+    private array $titleFields = ['title'];
+
     protected function setUp(): void
     {
         $fields = [
@@ -126,8 +129,9 @@ final class ShippedTemplateDatabaseTest extends TestCase
         if (class_exists(RecordsExtension::class)) {
             $this->twig->addExtension(new RecordsExtension($query, $scope));
         }
-        $this->twig->addFilter(new TwigFilter('title_fields_names', static fn (): array => ['title']));
-        $this->twig->addFilter(new TwigFilter('title', static fn (Content $record): string => (string) $record->getField('title')));
+        $this->twig->addFilter(new TwigFilter('title_fields_names', fn (): array => $this->titleFields));
+        // The field that `title_format` names, or else the name of the ContentType, as Bolt does it.
+        $this->twig->addFilter(new TwigFilter('title', fn (Content $record): string => $this->titleFields === [] ? 'Gallery' : (string) $record->getField('title')));
         $this->twig->addFilter(new TwigFilter('link', static fn (Content $record, bool $absolute = false): string => "https://example.com/{$record->getId()}"));
         $this->twig->addGlobal('config', $config);
         $this->twig->addGlobal('app', [
@@ -152,6 +156,18 @@ final class ShippedTemplateDatabaseTest extends TestCase
             '- [Ant](https://example.com/5): Text of Ant.',
             '- [Zebra](https://example.com/4): Text of Zebra.',
         ], $this->records('cs'));
+    }
+
+    /**
+     * A `title_format` that names another field gives every record the same title. What it is called is
+     * then the best text there is.
+     */
+    public function testATitleThatIsNotTheLinkTextIsTheExcerpt(): void
+    {
+        $this->titleFields = [];
+        $this->record(1, 'pages', 'Summer party', '2026-01-01');
+
+        self::assertSame(['- [Gallery](https://example.com/1): Summer party'], $this->records('cs'));
     }
 
     /**

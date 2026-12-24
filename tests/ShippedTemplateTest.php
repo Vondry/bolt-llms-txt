@@ -91,6 +91,7 @@ final class ShippedTemplateTest extends TestCase
 
         $requestStack = Requests::stack(Request::create('https://example.com/llms.txt'));
         $twig->addExtension(new HtmlToTextExtension(new SiteUrl(self::createStub(Canonical::class), $requestStack)));
+        $twig->addFilter(new TwigFilter('title_fields_names', static fn (FakeRecord $record): array => ['title']));
         $twig->addFilter(new TwigFilter('title', static fn (FakeRecord $record): string => $record->title));
         $twig->addFilter(new TwigFilter('link', static fn (FakeRecord $record, bool $absolute = false): string => $record->link));
 
