@@ -9,7 +9,7 @@
 
     Autoescaping is off (Symfony's default strategy does that for `.txt.twig` already; the tag below
     makes sure of it), so every CMS value goes through `html_to_text` / `markdown_label`.
-    Variables: `today` (Y-m-d), `now`, `baseUrl`, `locale`.
+    Variables: `today` (Y-m-d), `now`, `baseUrl`, `homepageUrl`, `locale`, `defaultLocale`.
 
     Nothing here changes unless the content does (no date, stable order), so clients revalidating
     with the ETag get a 304 until then. Each section lists at most 50 records. -#}
@@ -17,33 +17,37 @@
 {%- set siteName = config.get('general/sitename')|html_to_text ?: app.request.host -%}
 {%- set payoff = config.get('general/payoff')|html_to_text -%}
 {%- set textFieldTypes = ['text', 'textarea', 'html', 'markdown', 'redactor', 'article'] -%}
-{#- Singletons (e.g. the homepage) and viewless types have no pages of their own to list. -#}
-{%- set contentTypes = config.get('contenttypes')|filter(contentType => not contentType.viewless and not contentType.singleton) -%}
+{#- Fields that a page usually shows. Any other can be for editors only, such as a note or a contact,
+    and this template can't know. -#}
+{%- set publicFields = ['title', 'heading', 'headline', 'subtitle', 'teaser', 'perex', 'intro', 'introduction', 'summary', 'excerpt', 'description', 'content', 'body', 'text'] -%}
+{#- Singletons (e.g. the homepage) and viewless types have no pages of their own to list. A type without
+    `locales` exists in the default language only: Bolt redirects its pages there. -#}
+{%- set contentTypes = config.get('contenttypes')|filter(contentType => not contentType.viewless and not contentType.singleton
+    and (contentType.locales is empty ? locale == defaultLocale : locale in contentType.locales)) -%}
 # {{ siteName }}
 
 {% if payoff is not empty %}
 > {{ payoff }}
 
 {% endif %}
-This file is generated from the content management system of {{ baseUrl }}, so it lists what the website shows.
+This file is generated from the content management system of {{ baseUrl }} and lists its published pages.
 
 ## Website
 
-- [Homepage]({{ baseUrl }}/): the home page of {{ siteName }}
+- [Homepage]({{ homepageUrl }}): the home page of {{ siteName }}
 
 {% for contentType in contentTypes %}
-{#- `page 1`, so `?page=` in the URL can never pick another page. -#}
-{% setcontent records = contentType.slug limit 50 page 1 %}
+{% set records = llms_records(contentType.slug, 50) %}
 {% if records is not empty %}
 ## {{ contentType.name|html_to_text }}
 
 {% for record in records %}
-{#- The excerpt is the start of the record's first text field with content, in the order the
-    ContentType defines its fields, title fields excluded. -#}
+{#- The excerpt is the start of the record's first public text field with content, in the order the
+    ContentType defines its fields, without the ones that are the link text already. -#}
 {% set titleFields = record|title_fields_names %}
 {% set excerpt = '' %}
 {% for name, field in record.definition.fields|default([]) %}
-{% if excerpt is empty and field.type in textFieldTypes and name not in titleFields and record.hasField(name) %}
+{% if excerpt is empty and name in publicFields and name not in titleFields and field.type in textFieldTypes and record.hasField(name) %}
 {% set excerpt = record.field(name)|html_to_text(200) %}
 {% endif %}
 {% endfor %}

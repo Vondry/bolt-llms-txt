@@ -1,0 +1,9 @@
+# As in the README: the file in another language.
+llms_txt_en:
+  path: /en/llms.txt
+  controller: Tomvondracek\LlmsTxt\Controller\LlmsTxtController
+  defaults: { locale: en }
+
+frontend:
+  resource: '../vendor/bolt/core/src/Controller/Frontend/'
+  type: attribute
