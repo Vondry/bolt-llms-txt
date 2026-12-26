@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-26
+
+### Development
+
+- Tested on PHP 8.6 too.
+- Development dependencies updated: PHPStan 2.4.1 and ECS 13.3.28.
+- The tests ignore deprecations between other packages, e.g. of Bolt on PHP 8.6. Those of the
+  extension still fail them.
+
 ## [1.2.0] - 2026-12-24
 
 ### Upgrading
@@ -199,7 +208,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.7...v1.2.0
 [1.1.7]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.6...v1.1.7
 [1.1.6]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.5...v1.1.6
