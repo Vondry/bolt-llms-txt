@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
 ### Upgrading
 
 - Does your template loop over a long list with `llms_records()`? Add `in_parts: true`, as the README
@@ -236,7 +238,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.7...v1.2.0
 [1.1.7]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.6...v1.1.7
