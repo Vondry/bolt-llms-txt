@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrading
+
+- Does your template loop over a long list with `llms_records()`? Add `in_parts: true`, as the README
+  now does: `llms_records('pages', 1000, in_parts: true)`. Without it nothing changes, and all records
+  are in memory at the same time. 1,000 pages with ten fields in two languages take about 150 MB, more
+  than PHP's default limit.
+
+### Security
+
+- Made-up ports in the Host header no longer fill the cache, and neither do other spellings of the
+  path to the front controller. There are at most eight copies of a file next to those for the
+  canonical address (HTTP and HTTPS).
+- A stranger can no longer keep the site's own address out of the cache. Without `canonical`, eight
+  made-up hosts could do that until `max_age` was over.
+- A visit to an address with `/index.php/` in it no longer decides which links are in the file that
+  everyone gets. Bolt stores links for a minute without looking at that (`caching/canonical`), so the
+  file is made without its stored links.
+
+### Added
+
+- `llms_records('pages', 5000, in_parts: true)` loads 100 records at a time and lets them go again. It
+  is made for one `for` loop that prints its records.
+
+### Changed
+
+- With `canonical` set, the copies for other addresses are stored too, for example for `www` or a
+  local copy of the site. Each request to them was rendered before.
+
 ## [1.2.1] - 2026-12-26
 
 ### Development
