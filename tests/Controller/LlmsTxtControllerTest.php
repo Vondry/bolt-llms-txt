@@ -10,8 +10,10 @@ use Closure;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
+use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use LogicException;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use Symfony\Bridge\Twig\Extension\TranslationExtension;
@@ -42,6 +44,7 @@ use Tomvondracek\LlmsTxt\Tests\Fixtures\MemoryLogger;
 use Tomvondracek\LlmsTxt\Tests\Fixtures\Requests;
 use Twig\Environment;
 use Twig\Error\LoaderError;
+use Twig\Error\RuntimeError;
 use Twig\Loader\ArrayLoader;
 use Twig\Loader\ChainLoader;
 use Twig\Loader\FilesystemLoader;
@@ -72,6 +75,7 @@ final class LlmsTxtControllerTest extends TestCase
     private array $granted = [];
 
     private ?Closure $onRender = null;
+    private ?Closure $onCanonical = null;
 
     /** The next `published_at` or `depublished_at` in the database, in UTC. */
     private ?string $scheduled = null;
@@ -457,9 +461,13 @@ final class LlmsTxtControllerTest extends TestCase
 
         $canonical = self::createStub(Canonical::class);
         $canonical->method('get')
-            ->willReturnCallback(fn (?string $route = null, array $params = []): ?string => $route === 'homepage_locale'
-                ? 'homepage_locale ' . (is_string($params['_locale'] ?? null) ? $params['_locale'] : '')
-                : $this->canonicalHomepage);
+            ->willReturnCallback(function (?string $route = null, array $params = []): ?string {
+                $this->onCanonical?->__invoke();
+
+                return $route === 'homepage_locale'
+                    ? 'homepage_locale ' . (is_string($params['_locale'] ?? null) ? $params['_locale'] : '')
+                    : $this->canonicalHomepage;
+            });
         $authorization = self::createStub(AuthorizationCheckerInterface::class);
         $authorization->method('isGranted')
             ->willReturnCallback(fn (string $attribute): bool => in_array($attribute, $this->granted, true));
@@ -533,27 +541,90 @@ final class LlmsTxtControllerTest extends TestCase
     }
 
     /**
-     * Anyone can send a made-up Host header, and each copy would stay on the disk.
+     * Anyone can send a made-up Host header or port, and each copy would stay on the disk.
      */
-    public function testOnlyTheCanonicalHostIsStored(): void
+    public function testTheCanonicalHostHasItsOwnPlace(): void
     {
         $this->canonicalHomepage = 'https://example.com/';
         $this->boltConfig['general/canonical'] = 'https://example.com';
 
-        self::assertSame(3, $this->renderings(['a.test', 'b.test', 'a.test']), 'rendered every time');
         self::assertSame(1, $this->renderings(['example.com', 'example.com']));
+        self::assertSame(100, $this->renderings(self::madeUpHosts('example.com')));
+        self::assertSame(0, $this->renderings(['example.com']), 'no other host can take its place');
+        self::assertLessThanOrEqual(10, $this->copies());
         self::assertSame([], $this->logger->messages);
     }
 
     public function testWithoutACanonicalHostOnlyAFewAreStored(): void
     {
-        $hosts = array_map(static fn (int $i): string => "host-{$i}.test", range(1, 50));
-        $this->renderings($hosts);
+        $this->renderings(self::madeUpHosts('example.com'));
 
-        $stored = 50 - $this->renderings($hosts);
-        self::assertGreaterThanOrEqual(2, $stored, 'www and non-www');
-        self::assertLessThanOrEqual(10, $stored);
+        self::assertGreaterThanOrEqual(2, $this->copies(), 'www and non-www');
+        self::assertLessThanOrEqual(10, $this->copies());
         self::assertStringContainsString('general/canonical', implode("\n", $this->logger->messages));
+        self::assertLessThanOrEqual(8, count($this->logger->messages), 'the log does not fill up either');
+    }
+
+    /**
+     * Otherwise every visitor would wait for a rendering until the places are free again.
+     */
+    public function testAStrangerCannotKeepTheRealHostOut(): void
+    {
+        $this->renderings(self::madeUpHosts('example.com'));
+
+        self::assertSame(1, $this->renderings(['example.com', 'example.com', 'example.com']));
+    }
+
+    /**
+     * For example `www.example.com`, or the address of a local copy of the site.
+     */
+    #[TestWith(['https://example.com', 'www.example.com'])]
+    #[TestWith(['https://example.com', 'localhost:8000'])]
+    #[TestWith(['https://example.com:8443', 'example.com:8443'])]
+    #[TestWith([null, 'localhost:8000'])]
+    public function testEveryRealAddressIsStored(?string $canonical, string $host): void
+    {
+        $this->canonicalHomepage = $canonical;
+        $this->boltConfig['general/canonical'] = $canonical;
+
+        self::assertSame(1, $this->renderings([$host, $host]));
+    }
+
+    /**
+     * A copy may name its host, so no other host may get it.
+     */
+    public function testEveryHostGetsItsOwnCopy(): void
+    {
+        $templates = [
+            'llms.txt.twig' => '{{ app_host }}',
+        ];
+        foreach ([...range(1, 20), ...range(1, 20)] as $i) {
+            self::assertSame("host-{$i}.test\n", $this->invoke($templates, Request::create("https://host-{$i}.test/llms.txt"))->getContent());
+        }
+    }
+
+    /**
+     * 50 made-up hosts, and 50 made-up ports of a real one.
+     *
+     * @return list<string>
+     */
+    private static function madeUpHosts(string $real): array
+    {
+        return [
+            ...array_map(static fn (int $i): string => "host-{$i}.test", range(1, 50)),
+            ...array_map(static fn (int $i): string => "{$real}:{$i}", range(1, 50)),
+        ];
+    }
+
+    /**
+     * The pool also has the tags of each copy, under the same hash.
+     */
+    private function copies(): int
+    {
+        return count(array_unique(array_map(
+            static fn (int|string $key): string => mb_substr((string) $key, -32),
+            self::bodies(array_keys($this->pool->getValues()))
+        )));
     }
 
     /**
@@ -622,6 +693,79 @@ final class LlmsTxtControllerTest extends TestCase
         self::assertSame("cs homepage_locale en\n", $this->invoke([
             'llms.txt.twig' => '{{ defaultLocale }} {{ homepageUrl }}',
         ], $request)->getContent());
+    }
+
+    /**
+     * Its keys don't have the base URL, so its links can be those of another request.
+     */
+    #[TestWith([60])]
+    #[TestWith(['60'])]
+    #[TestWith(['a minute'])]
+    public function testBoltsCacheOfLinksIsNotUsedForTheFile(int|string $seconds): void
+    {
+        $before = [
+            'related_options' => 3600,
+            'canonical' => $seconds,
+            'formatter' => 60,
+        ];
+        $caching = new Collection($before);
+        $this->boltConfig['general/caching'] = $caching;
+        $during = [];
+        $this->onCanonical = static function () use ($caching, &$during): void {
+            $during['links of the controller'] = $caching->get('canonical');
+        };
+        $this->onRender = function () use ($caching, &$during): void {
+            $during['template'] = $caching->get('canonical');
+            // The template can include another file.
+            $this->onRender = null;
+            $this->invoke([
+                'llms.txt.twig' => '# Other',
+            ], Request::create('https://other.example/llms.txt'));
+            $during['template, after another file'] = $caching->get('canonical');
+        };
+
+        $this->invoke([
+            'llms.txt.twig' => '# Site {{ rendered() }}',
+        ]);
+
+        self::assertSame([
+            'links of the controller' => null,
+            'template' => null,
+            'template, after another file' => null,
+        ], $during);
+        self::assertSame($before, $caching->all());
+
+        $this->cache->invalidate();
+        $this->onRender = static fn (): never => throw new LogicException('The template is broken.');
+        try {
+            $this->invoke([
+                'llms.txt.twig' => '{{ rendered() }}',
+            ]);
+            self::fail('No exception.');
+        } catch (RuntimeError) {
+            self::assertSame($before, $caching->all());
+        }
+    }
+
+    /**
+     * Without the setting, or when it is not what Bolt 6 has, Bolt stores no links.
+     */
+    public function testWithoutASettingForLinksNothingIsTouched(): void
+    {
+        foreach ([null, false, 'no', [], [
+            'canonical' => 60,
+        ], new Collection(), new Collection([
+            'canonical' => null,
+        ])] as $setting) {
+            $this->boltConfig['general/caching'] = $setting;
+            $before = $setting instanceof Collection ? $setting->all() : $setting;
+            $this->cache->invalidate();
+
+            self::assertSame("# Site\n", $this->invoke([
+                'llms.txt.twig' => '# Site',
+            ])->getContent());
+            self::assertSame($before, $setting instanceof Collection ? $setting->all() : $setting);
+        }
     }
 
     /**

@@ -27,6 +27,9 @@ final class TestKernel extends Kernel implements CompilerPassInterface
             require_once __DIR__ . '/ComposerPackages/Types.php';
         }
 
+        // From the .env of a project; Bolt's pages need it.
+        $_ENV['APP_SECRET'] ??= 'test';
+
         self::$directory = sys_get_temp_dir() . '/llms-txt-bolt-' . bin2hex(random_bytes(4));
         $root = dirname(__DIR__, 2);
         $files = new Filesystem();

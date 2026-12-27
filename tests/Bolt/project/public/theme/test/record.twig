@@ -1,0 +1,4 @@
+{# A page like that of a site: it links the other ones. #}
+<h1>{{ record.title }}</h1>
+{% setcontent pages = 'pages' %}
+{% for page in pages %}<a href="{{ page|link(true) }}">{{ page.title }}</a>{% endfor %}
