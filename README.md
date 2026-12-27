@@ -15,7 +15,7 @@ request, so it always matches the content. You write the template; the extension
 - blank-line cleanup, so `{% if %}` blocks in the template don't leave gaps
 - a generic default template until your theme has its own: site name, payoff and up to 50 records of every ContentType
   with pages (no singletons, no `viewless` types), with an excerpt from a field that pages usually show
-- `llms_records()`, which loads many records with a handful of queries
+- `llms_records()`, which loads many records with a handful of queries, and a long list in parts if you like
 
 ## Requirements
 
@@ -46,8 +46,19 @@ framework:
     trusted_hosts: ['^(www\.)?example\.com$']
 ```
 
-Anyone can send a made-up `Host` header. With `canonical` only the copy for that host is stored; without it the links
-have the host of the request, a warning is logged, and copies are stored for at most eight hosts.
+Anyone can send a made-up `Host` header, also the right host with a made-up port, which `trusted_hosts` doesn't look at.
+Each address (scheme, host, port and base URL) gets a copy of its own, so a made-up host or port never changes what
+others get. The canonical address has a place that no other one can take. All others share eight places for each
+file, and a ninth takes the place of the oldest, so they don't fill the disk either.
+
+Without `canonical` the extension logs a warning, and this remains possible:
+
+- The links in an answer have the host and port of its request. A cache in front of the site must therefore tell hosts
+  and ports apart, or it could pass on a file with made-up links.
+- Your own address is one of those that share the eight places. Someone who keeps sending made-up ones can push its copy
+  out again and again. The next visitor gets the right file, but it has to be rendered first.
+
+With or without it, a request for an address that has no copy yet costs a rendering, like any page of Bolt.
 
 Remove a static `public/llms.txt` if there is one: Apache and nginx serve existing files before Symfony gets the
 request.
@@ -72,7 +83,7 @@ A minimal template:
 ```twig
 {#- Autoescaping must be off for a text file: pass every CMS value through the filters instead. -#}
 {%- autoescape false -%}
-{%- set pages = llms_records('pages', 1000) -%}
+{%- set pages = llms_records('pages', 1000, in_parts: true) -%}
 # {{ config.get('general/sitename')|html_to_text }}
 
 > {{ config.get('general/payoff')|html_to_text }}
@@ -103,7 +114,22 @@ ETag still treat it like everyone else's.)
 `llms_records('pages', 1000)` gives the published records of a ContentType in its own order, like
 `{% setcontent pages = 'pages' limit 1000 page 1 %}`, but loads their fields along with them. With `setcontent`, Bolt
 runs about four queries for every record that is printed: 4,000 for a list of 1,000. Sets and collections still cost a
-query each. The memory grows with the list too, so keep an eye on the limit on a large site.
+query each.
+
+All records of such a list are in memory at the same time: 1,000 pages with ten fields in two languages take about
+150 MB, more than PHP's default `memory_limit` of 128 MB. The file is then an error on every request, because nothing
+could be stored. For a long list, load it in parts:
+
+```twig
+{% for page in llms_records('pages', 5000, in_parts: true) %}
+```
+
+This loads 100 records with two queries, prints them, and lets them go before the next 100. The same 1,000 pages take
+about 40 MB, and 5,000 not much more. It is made for one `for` loop that prints its records. Don't use it when you
+
+- keep the records and look for them in another list (`page in others`): a record that comes again is another object
+- need `loop.length`, `loop.last` or `loop.revindex`, which a list in parts doesn't have
+- sort, filter or count the list with a filter: that loads the records all the same
 
 ### Filters
 
@@ -115,11 +141,13 @@ query each. The memory grows with the list too, so keep an eye on the limit on a
 
 ### Tips
 
-- Use `llms_records()` for long lists. Add `page 1` to every `setcontent`, so `?page=` in the URL can't pick another page of a listing.
+- Use `llms_records()` for long lists, with `in_parts: true` from a few hundred records on. Add `page 1` to every `setcontent`, so `?page=` in the URL can't pick another page of a listing.
 - Order everything deterministically (no `|shuffle`) and leave out `today`/`now`: an unchanged site then gives the
   same body and ETag, so revalidating clients get a 304.
 - `baseUrl` is the address `|link(true)` writes, so with `general/canonical` set both use the canonical host; so do
   site-relative links in rich text.
+- Don't print Bolt's `menu()` or `menu_array()`: their links have no host, and Bolt stores them for all requests, also
+  those of a visit to `/index.php/`. `|link(true)` is always made anew for this file.
 - For an excerpt, take one field (`record.teaser|html_to_text(200)`) rather than joining all of them: the filter stops
   reading once it has enough text, but only within the field it is given.
 - Records are loaded in the configured `locale`. Fields without a value in that locale fall back to the default
@@ -144,11 +172,11 @@ an error that names the problem, an empty value means the default.
 
 ### Caching
 
-The rendered file is kept for `max_age` seconds, but not past midnight, because `today` can be in it, nor past the next
-scheduled publication. Its response says
-how much of that time is left, so nobody sees a file older than `max_age`. Separate copies are kept per template, locale
-and host. They live in the same cache as Bolt's own (its parsed config,
-menus): Symfony's `cache.app` pool, by default files under `var/cache/<env>/pools/app/`, tagged `llms_txt`.
+The rendered file is kept for `max_age` seconds, but not past midnight, because `today` can be in it, nor past the
+next scheduled publication. Its response says how much of that time is left, so nobody sees a file older than
+`max_age`. Separate copies are kept per template, locale and address of the site (see [Installation](#installation)
+for made-up ones). They live in the same cache as Bolt's own (its parsed config, menus): Symfony's `cache.app` pool,
+by default files under `var/cache/<env>/pools/app/`, tagged `llms_txt`.
 
 - Saving, deleting or changing the status of content (records, field values and translations, taxonomies, relations,
   media) drops it at once, whether in the editor, with bulk actions or through the API.
@@ -212,6 +240,7 @@ bin/console extensions:configure --with-config
 | `src/LlmsTxtCache.php`, `src/EventListener/ContentChangeListener.php` | Server-side cache of the rendered file; dropped on content changes |
 | `src/SiteUrl.php` | The site's canonical homepage URL, for `baseUrl` and site-relative links |
 | `src/Twig/RecordsExtension.php`, `src/Content/RecordsScope.php` | `llms_records()`: Bolt's own query with the fields joined |
+| `src/Content/RecordsInParts.php` | A long list that is loaded 100 records at a time |
 | `src/Twig/HtmlToTextExtension.php`, `src/Twig/PlainTextBuffer.php` | `html_to_text`, `markdown_label`, `markdown_url`, in linear time |
 | `templates/llms.txt.twig` | Generic default template (`@llms-txt/llms.txt.twig`) |
 

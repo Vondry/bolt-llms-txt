@@ -7,6 +7,7 @@ namespace Tomvondracek\LlmsTxt\Twig;
 use Bolt\Entity\Content;
 use Bolt\Storage\FrontendQueryScope;
 use Bolt\Storage\Query;
+use Tomvondracek\LlmsTxt\Content\RecordsInParts;
 use Tomvondracek\LlmsTxt\Content\RecordsScope;
 use Twig\Extension\AbstractExtension;
 use Twig\TwigFunction;
@@ -33,12 +34,16 @@ final class RecordsExtension extends AbstractExtension
 
     /**
      * @param int<1, max> $limit
+     * @param bool $inParts for a `for` loop through a long list: loads some records at a time, and lets
+     *                      them go before it loads the next ones. Not the default, because a template
+     *                      may keep the records and compare them with those of another list
      *
      * @return iterable<Content>
      */
-    public function records(string $contentType, int $limit = 50): iterable
+    public function records(string $contentType, int $limit = 50, bool $inParts = false): iterable
     {
-        $this->query->addScope(RecordsScope::NAME, new RecordsScope($this->frontendScope));
+        $scope = new RecordsScope($this->frontendScope, $inParts);
+        $this->query->addScope(RecordsScope::NAME, $scope);
 
         // `page 1`, so `?page=` in the URL can never pick another page.
         $records = $this->query->getContentByScope(RecordsScope::NAME, $contentType, [
@@ -47,6 +52,15 @@ final class RecordsExtension extends AbstractExtension
         ]);
 
         // A singleton comes as the record itself.
-        return $records instanceof Content ? [$records] : $records ?? [];
+        if ($records instanceof Content) {
+            return [$records];
+        }
+
+        $entityManager = $scope->entityManager();
+        if (! $inParts || $records === null || $entityManager === null) {
+            return $records ?? [];
+        }
+
+        return new RecordsInParts($records->getAdapter(), min($limit, $records->getNbResults()), $entityManager);
     }
 }

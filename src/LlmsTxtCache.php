@@ -21,7 +21,7 @@ final readonly class LlmsTxtCache
     public const TAG = 'llms_txt';
 
     /**
-     * Origins (`scheme://host`) whose copies are stored while `general/canonical` is not set:
+     * How many addresses other than the canonical one have a copy of each file at the same time:
      * enough for http and https, with and without www. Anyone can send a made-up Host header, and
      * each would add another copy.
      */
@@ -39,44 +39,65 @@ final readonly class LlmsTxtCache
      * The cached copy for `$key`, or the result of `$render`, kept until the timestamp
      * it gives as `until`. Concurrent misses render once (the cache contracts lock).
      *
-     * @param array<array-key, mixed> $key everything the body depends on
+     * @param array<array-key, mixed> $key the file, and the place of its copy
      * @param int $now the current timestamp
      * @param callable(): array{body: string, until: int} $render
+     * @param string $address whose copy it is; the copy of another address in the same place is replaced
      *
      * @return array{body: string, until: int}
      */
-    public function get(array $key, int $now, callable $render): array
+    public function get(array $key, int $now, callable $render, string $address = ''): array
     {
-        return $this->cache->get(
-            'llms_txt.copy.' . hash('xxh128', serialize($key)),
-            function (ItemInterface $item, bool &$save) use ($now, $render): array {
-                $item->tag(self::TAG);
+        $name = 'llms_txt.copy.' . hash('xxh128', serialize($key));
+        $store = function (ItemInterface $item, bool &$save) use ($now, $render, $address): array {
+            $item->tag(self::TAG);
 
-                // The tag gets its version when the entry is saved, so a change during the rendering
-                // would not be noticed: the entry would be outdated but valid.
-                $marker = $this->marker();
-                $copy = $render();
-                $item->expiresAfter($copy['until'] - $now);
-                $save = $this->marker() === $marker;
+            // The tag gets its version when the entry is saved, so a change during the rendering
+            // would not be noticed: the entry would be outdated but valid.
+            $marker = $this->marker();
+            $copy = $render();
+            $item->expiresAfter($copy['until'] - $now);
+            $save = $this->marker() === $marker;
 
-                return $copy;
-            }
-        );
+            return [
+                'body' => $copy['body'],
+                'until' => $copy['until'],
+                'address' => $address,
+            ];
+        };
+
+        $copy = $this->cache->get($name, $store);
+        if ($copy['address'] !== $address) {
+            $this->cache->delete($name);
+            $copy = $this->cache->get($name, $store);
+        }
+
+        // Another address can be faster than this one. Its copy may name its host.
+        return $copy['address'] === $address ? $copy : $render();
     }
 
     /**
-     * The origins whose copies are stored while `general/canonical` is not set.
+     * The addresses that have a copy, without the canonical one. The oldest comes first; the keys go
+     * on counting when it makes room for a new one.
      *
-     * @return list<string>
+     * @return array<int, string>
      */
     public function origins(): array
     {
         return $this->cache->get(self::ORIGINS, static fn (): array => []);
     }
 
-    public function addOrigin(string $origin, int $ttl): void
+    /**
+     * Adds an address in place of the oldest one, so nobody can keep the site's own address out.
+     *
+     * @return int its key in {@see self::origins()}
+     */
+    public function addOrigin(string $origin, int $ttl): int
     {
-        $origins = [...$this->origins(), $origin];
+        $origins = $this->origins();
+        $origins[] = $origin;
+        $number = array_key_last($origins);
+        $origins = array_slice($origins, -self::MAX_ORIGINS, null, true);
 
         // INF: store it again, although there is a value.
         $this->cache->get(self::ORIGINS, static function (ItemInterface $item) use ($origins, $ttl): array {
@@ -84,6 +105,8 @@ final readonly class LlmsTxtCache
 
             return $origins;
         }, INF);
+
+        return $number;
     }
 
     public function invalidate(): void

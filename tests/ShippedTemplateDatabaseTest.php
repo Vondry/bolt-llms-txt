@@ -57,6 +57,9 @@ final class ShippedTemplateDatabaseTest extends TestCase
     /** @var list<string> */
     private array $titleFields = ['title'];
 
+    /** The most records that Doctrine had at the same time when a link was made. */
+    private int $held = 0;
+
     protected function setUp(): void
     {
         $fields = [
@@ -132,7 +135,11 @@ final class ShippedTemplateDatabaseTest extends TestCase
         $this->twig->addFilter(new TwigFilter('title_fields_names', fn (): array => $this->titleFields));
         // The field that `title_format` names, or else the name of the ContentType, as Bolt does it.
         $this->twig->addFilter(new TwigFilter('title', fn (Content $record): string => $this->titleFields === [] ? 'Gallery' : (string) $record->getField('title')));
-        $this->twig->addFilter(new TwigFilter('link', static fn (Content $record, bool $absolute = false): string => "https://example.com/{$record->getId()}"));
+        $this->twig->addFilter(new TwigFilter('link', function (Content $record, bool $absolute = false): string {
+            $this->held = max($this->held, count($this->database->entityManager->getUnitOfWork()->getIdentityMap()[Content::class] ?? []));
+
+            return "https://example.com/{$record->getId()}";
+        }));
         $this->twig->addGlobal('config', $config);
         $this->twig->addGlobal('app', [
             'request' => $requests->getCurrentRequest(),
@@ -192,6 +199,75 @@ final class ShippedTemplateDatabaseTest extends TestCase
         $this->database->queries = [];
         self::assertCount(45, $this->records('en'));
         self::assertLessThan(10, count($this->database->queries));
+    }
+
+    /**
+     * With all records in memory at once, a long list ends at PHP's memory limit. That is the case for
+     * most sites that copy this template.
+     */
+    public function testTheTemplateInTheReadmeDoesNotHoldAllRecords(): void
+    {
+        self::assertSame(1, preg_match('/^```twig\n(\{#-.+?)^```$/ms', (string) file_get_contents(dirname(__DIR__) . '/README.md'), $match));
+        $this->manyRecords();
+
+        $text = $this->twig->createTemplate($match[1])
+            ->render();
+
+        self::assertSame(250, mb_substr_count($text, "\n- [Page "));
+        self::assertStringContainsString("\n- [Page 101](https://example.com/101): ", $text);
+        self::assertLessThanOrEqual(100, $this->held, 'records that Doctrine holds at the same time');
+        self::assertLessThan(15, count($this->database->queries));
+    }
+
+    /**
+     * The same records in the same order, also where one part ends and the next one starts.
+     */
+    public function testAListInPartsIsTheSameList(): void
+    {
+        $this->manyRecords();
+        $template = '{% for page in list %}{{ loop.index }} {{ page.title }} {{ page|link }}, {% endfor %}';
+
+        $whole = $this->twig->createTemplate("{% set list = llms_records('pages', 230) %}{$template}")->render();
+        self::assertSame(230, $this->held);
+        self::assertStringStartsWith('1 Page 101 ', $whole);
+
+        $this->database->entityManager->clear();
+        $this->held = 0;
+        self::assertSame($whole . $whole, $this->twig->createTemplate("{% set list = llms_records('pages', 230, in_parts: true) %}{$template}{$template}")->render(), 'it can be read twice');
+        self::assertSame(100, $this->held);
+    }
+
+    /**
+     * What the site itself works with stays as it is.
+     */
+    public function testARecordThatWasThereBeforeAListInPartsStaysManaged(): void
+    {
+        $this->manyRecords();
+        $entityManager = $this->database->entityManager;
+        $ofTheSite = $entityManager->find(Content::class, 5);
+        self::assertInstanceOf(Content::class, $ofTheSite);
+
+        $this->twig->createTemplate("{% for page in llms_records('pages', 250, in_parts: true) %}{{ page.title }}{% endfor %}")->render();
+
+        self::assertTrue($entityManager->contains($ofTheSite));
+        foreach ($ofTheSite->getRawFields() as $field) {
+            self::assertIsObject($field);
+            self::assertTrue($entityManager->contains($field));
+        }
+        self::assertCount(1, $entityManager->getUnitOfWork()->getIdentityMap()[Content::class] ?? []);
+    }
+
+    /**
+     * 250, many of them with the same date.
+     */
+    private function manyRecords(): void
+    {
+        for ($id = 1; $id <= 250; ++$id) {
+            $this->record($id, 'pages', "Page {$id}", $id <= 100 ? '2026-01-01' : '2026-02-01');
+        }
+        $this->database->entityManager->clear();
+        $this->database->queries = [];
+        $this->held = 0;
     }
 
     /**

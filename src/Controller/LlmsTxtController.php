@@ -9,6 +9,7 @@ use Bolt\Extension\ExtensionController;
 use DateTimeImmutable;
 use DateTimeZone;
 use Exception;
+use Illuminate\Support\Collection;
 use LogicException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -104,8 +105,10 @@ final class LlmsTxtController extends ExtensionController
         $context = [
             'today' => $now->format('Y-m-d'),
             'now' => $now,
-            'baseUrl' => $this->siteUrl->homepage() ?? $request->getSchemeAndHttpHost() . $request->getBasePath(),
-            'homepageUrl' => $this->siteUrl->homepageIn($locale),
+            ...$this->withoutStoredLinks(fn (): array => [
+                'baseUrl' => $this->siteUrl->homepage() ?? $request->getSchemeAndHttpHost() . $request->getBasePath(),
+                'homepageUrl' => $this->siteUrl->homepageIn($locale),
+            ]),
             'locale' => $locale,
             'defaultLocale' => $this->parameters->get('locale'),
         ];
@@ -115,7 +118,7 @@ final class LlmsTxtController extends ExtensionController
         $render = fn (): array => [
             'body' => $this->localeSwitcher->runWithLocale(
                 $locale,
-                fn (): string => $this->renderTemplate($templates, $context)
+                fn (): string => $this->withoutStoredLinks(fn (): string => $this->renderTemplate($templates, $context))
             ),
             'until' => $this->validUntil($now, $config->maxAge),
         ];
@@ -128,13 +131,15 @@ final class LlmsTxtController extends ExtensionController
         // changes) always get a fresh rendering.
         $isCached = $shared && $this->parameters->get('kernel.debug') !== true;
 
-        $copy = $isCached && $this->mayStore($request, $config->maxAge)
-            ? $this->cache->get([
-                $templates,
-                $locale,
-                $context['baseUrl'],
-                $request->getSchemeAndHttpHost() . $request->getBasePath(),
-            ], $now->getTimestamp(), $render)
+        $copy = $isCached && $config->maxAge > 0
+            ? $this->cache->get(
+                [$templates, $locale, $this->place($request, $config->maxAge)],
+                $now->getTimestamp(),
+                $render,
+                // All that the links depend on. The router writes the base URL into them, which has
+                // the front controller when it is in the path.
+                $context['baseUrl'] . ' ' . $request->getSchemeAndHttpHost() . $request->getBaseUrl(),
+            )
             : $render();
 
         // What is left of the copy: a proxy must not add its whole `max_age` to the copy's age.
@@ -176,37 +181,34 @@ final class LlmsTxtController extends ExtensionController
     }
 
     /**
-     * Whether the copy for this host may be stored. Anyone can send a made-up Host
-     * header, and each would leave another file behind. The host can't be left out of
-     * the key instead: a template may print it.
+     * Where the copy for the address of this request is stored. Anyone can send a made-up host or port,
+     * or spell the path to the front controller in another way, and each would leave another file
+     * behind. The address can't be left out instead: a template may print it. So the canonical address
+     * has a place that no other one gets, and all others share a few.
      */
-    private function mayStore(Request $request, int $ttl): bool
+    private function place(Request $request, int $ttl): string
     {
-        if ($ttl < 1) {
-            return false;
-        }
-
-        $canonical = $this->boltConfig->get('general/canonical');
-        if (is_string($canonical) && $canonical !== '') {
-            return SiteUrl::isSameHost($this->siteUrl->homepage(), $request->getHost());
-        }
-
         $origin = $request->getSchemeAndHttpHost();
-        $origins = $this->cache->origins();
-        if (in_array($origin, $origins, true)) {
-            return true;
+        $canonical = $this->boltConfig->get('general/canonical');
+        $hasCanonical = is_string($canonical) && $canonical !== '';
+        if ($hasCanonical && SiteUrl::isCanonical($canonical, $request)) {
+            return $origin;
         }
 
-        if (count($origins) >= LlmsTxtCache::MAX_ORIGINS) {
-            return false;
+        $address = $origin . $request->getBaseUrl();
+        $number = array_search($address, $this->cache->origins(), true);
+        if ($number === false) {
+            $number = $this->cache->addOrigin($address, $ttl);
+
+            // Not for every made-up host.
+            if (! $hasCanonical && $number < LlmsTxtCache::MAX_ORIGINS) {
+                $this->logger->warning('llms.txt: the links start with {origin}, the host of the request, because `general/canonical` in config/bolt/config.yaml is not set. Set it with its scheme, like `https://example.com`.', [
+                    'origin' => $origin,
+                ]);
+            }
         }
 
-        $this->cache->addOrigin($origin, $ttl);
-        $this->logger->warning('llms.txt: the links start with {origin}, the host of the request, because `general/canonical` in config/bolt/config.yaml is not set. Set it with its scheme, like `https://example.com`.', [
-            'origin' => $origin,
-        ]);
-
-        return true;
+        return (string) ($number % LlmsTxtCache::MAX_ORIGINS);
     }
 
     /**
@@ -247,6 +249,36 @@ final class LlmsTxtController extends ExtensionController
             return new DateTimeZone($timezone);
         } catch (Exception $exception) {
             throw new LogicException(sprintf('The timezone "%s" (`general/timezone` in config/bolt/config.yaml) is not valid.', $timezone), 0, $exception);
+        }
+    }
+
+    /**
+     * Runs `$callback` while Bolt makes every link anew. It can store links for a minute
+     * (`caching/canonical` in config/bolt/config.yaml), but whether the front controller was in the path
+     * is not in its keys: a visit to `/index.php/page/about` would decide which links are in this file,
+     * and the file is kept for much longer.
+     *
+     * The setting is changed in the memory of this process only, and is back before anything else runs.
+     *
+     * @template T
+     *
+     * @param callable(): T $callback
+     *
+     * @return T
+     */
+    private function withoutStoredLinks(callable $callback): mixed
+    {
+        $caching = $this->boltConfig->get('general/caching');
+        $seconds = $caching instanceof Collection ? $caching->get('canonical') : null;
+        if (! $caching instanceof Collection || $seconds === null) {
+            return $callback();
+        }
+
+        $caching->put('canonical', null);
+        try {
+            return $callback();
+        } finally {
+            $caching->put('canonical', $seconds);
         }
     }
 

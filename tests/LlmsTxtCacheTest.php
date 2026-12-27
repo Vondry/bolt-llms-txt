@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapter;
+use Symfony\Contracts\Cache\TagAwareCacheInterface;
 use Tomvondracek\LlmsTxt\LlmsTxtCache;
 
 final class LlmsTxtCacheTest extends TestCase
@@ -61,6 +62,41 @@ final class LlmsTxtCacheTest extends TestCase
             'body' => 'body ' . ++$this->renders,
             'until' => 1600,
         ];
+    }
+
+    public function testAnotherAddressReplacesTheCopyInItsPlace(): void
+    {
+        self::assertSame('body 1', $this->cache->get(['a'], 1000, $this->render(...), 'one')['body']);
+        self::assertSame('body 2', $this->cache->get(['a'], 1000, $this->render(...), 'two')['body']);
+        self::assertSame('body 2', $this->cache->get(['a'], 1000, $this->render(...), 'two')['body']);
+        self::assertSame('body 3', $this->cache->get(['a'], 1000, $this->render(...), 'one')['body']);
+    }
+
+    /**
+     * Two addresses ask for the same place at the same time, and the other one is always first.
+     */
+    public function testTheCopyOfAnotherAddressIsNeverGivenAway(): void
+    {
+        $pool = self::createStub(TagAwareCacheInterface::class);
+        $pool->method('get')
+            ->willReturn([
+                'body' => 'for the other one',
+                'until' => 1600,
+                'address' => 'other',
+            ]);
+
+        self::assertSame('body 1', (new LlmsTxtCache($pool))->get(['a'], 1000, $this->render(...), 'mine')['body']);
+    }
+
+    public function testANewAddressTakesThePlaceOfTheOldest(): void
+    {
+        for ($i = 0; $i < 20; ++$i) {
+            self::assertSame($i, $this->cache->addOrigin("https://host-{$i}.test", 60));
+        }
+
+        $origins = $this->cache->origins();
+        self::assertSame(range(12, 19), array_keys($origins));
+        self::assertSame('https://host-19.test', $origins[19]);
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tomvondracek\LlmsTxt;
 
 use Bolt\Canonical;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
@@ -58,6 +59,25 @@ final readonly class SiteUrl
         }
 
         return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    /**
+     * Whether a request is for the address in `general/canonical`: its host, on a port that is the
+     * default or in the setting, without a front controller in the path. The scheme can be another
+     * one, because a proxy may talk plain HTTP to the site.
+     */
+    public static function isCanonical(string $canonical, Request $request): bool
+    {
+        // Bolt takes a host without a scheme too.
+        $url = str_starts_with($canonical, 'http') ? $canonical : 'http://' . $canonical;
+        $baseUrl = $request->getBaseUrl();
+
+        return self::isSameHost($url, $request->getHost())
+            && in_array((int) $request->getPort(), [80, 443, parse_url($url, PHP_URL_PORT)], true)
+            // The base path is the base URL without the front controller. Symfony gives both as the
+            // client has spelled them, so `/s%69te` could be any of many names for `/site`.
+            && $baseUrl === $request->getBasePath()
+            && ! str_contains($baseUrl, '%');
     }
 
     /**
