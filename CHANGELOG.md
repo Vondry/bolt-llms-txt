@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.1] - 2027-01-01
+
+### Development
+
+- Temporarily ignored the two `api-platform/core` advisories (`PKSA-y368-ctxy-f5hd`,
+  `PKSA-18x2-3py2-6t3d`) already fixed in 4.3.24 (`api-platform/core#9107`) while their metadata
+  still lists `<4.4.13`.
+- Development dependencies updated: Bolt Core 6.1.11, PHPUnit 12.5.52, ECS 13.4.2 and Rector 2.9.8.
+
 ## [1.3.0] - 2026-12-27
 
 ### Upgrading
@@ -238,7 +247,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   e.g. `/llms-full.txt`, from the same controller.
 - `enabled` switch.
 
-[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-llms-txt/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/Vondry/bolt-llms-txt/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/Vondry/bolt-llms-txt/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Vondry/bolt-llms-txt/compare/v1.1.7...v1.2.0
